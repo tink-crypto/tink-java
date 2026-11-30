@@ -85,4 +85,16 @@ public final class Asn1EncodingUtil {
     System.arraycopy(value, 0, result, 1 + lengthField.length, value.length);
     return result;
   }
+
+  /** ASN.1 encodes a byte array as a BIT STRING with zero unused bits. */
+  public static byte[] createBitString(byte[] value) {
+    // The first content octet is the number of unused bits in the last octet, which is 0 here.
+    byte[] lengthField = createLength(1 + value.length);
+    byte[] result = new byte[1 + lengthField.length + 1 + value.length];
+    result[0] = Asn1TagConstants.TAG_BIT_STRING;
+    System.arraycopy(lengthField, 0, result, 1, lengthField.length);
+    result[1 + lengthField.length] = 0;
+    System.arraycopy(value, 0, result, 2 + lengthField.length, value.length);
+    return result;
+  }
 }

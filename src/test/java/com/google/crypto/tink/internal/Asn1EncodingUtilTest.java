@@ -79,4 +79,21 @@ public final class Asn1EncodingUtilTest {
     assertThat(encodedSeq[2]).isEqualTo((byte) 0x82);
     assertThat(encodedSeq).hasLength(1 + 2 + 130);
   }
+
+  @Test
+  public void createBitString_encodesCorrectly() {
+    // The first content byte is the number of unused bits, which is always 0.
+    assertThat(Hex.encode(Asn1EncodingUtil.createBitString(new byte[0]))).isEqualTo("030100");
+    byte[] input = new byte[] {0x01, 0x02, 0x03};
+    assertThat(Hex.encode(Asn1EncodingUtil.createBitString(input))).isEqualTo("030400010203");
+
+    // Test content length > 127 bytes (long form length encoding)
+    byte[] longInput = new byte[127];
+    Arrays.fill(longInput, (byte) 0xff);
+    byte[] encodedLong = Asn1EncodingUtil.createBitString(longInput);
+    // 0x03 (TAG_BIT_STRING), 0x81 (long length: 1 byte follows), 0x80 (128), 0x00 (unused bits)
+    assertThat(Arrays.copyOf(encodedLong, 4))
+        .isEqualTo(new byte[] {0x03, (byte) 0x81, (byte) 0x80, 0x00});
+    assertThat(Arrays.copyOfRange(encodedLong, 4, encodedLong.length)).isEqualTo(longInput);
+  }
 }
