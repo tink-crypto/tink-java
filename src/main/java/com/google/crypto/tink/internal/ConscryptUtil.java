@@ -41,12 +41,26 @@ public final class ConscryptUtil {
   /**
    * Tries to get the Conscrypt provider using reflection.
    *
+   * <p>The provider is lazily created once and cached across subsequent calls; callers must not
+   * mutate the returned instance.
+   *
    * <p>Note that this will typically fail on Android because ProGuard renames all class and
    * method names. However, on Android, Conscrypt is installed by default and so this code is not
    * executed.
    */
   @Nullable
   public static Provider providerWithReflectionOrNull() {
+    return ReflectionProviderHolder.provider;
+  }
+
+  private static final class ReflectionProviderHolder {
+    @Nullable static final Provider provider = createProviderWithReflectionOrNull();
+
+    private ReflectionProviderHolder() {}
+  }
+
+  @Nullable
+  private static Provider createProviderWithReflectionOrNull() {
     try {
       Class<?> conscrypt = Class.forName("org.conscrypt.Conscrypt");
       Method getProvider = conscrypt.getMethod("newProvider");

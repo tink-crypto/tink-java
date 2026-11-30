@@ -70,6 +70,10 @@ public final class ConscryptUtilTest {
       Provider provider = ConscryptUtil.providerWithReflectionOrNull();
       assertThat(provider).isNotNull();
       assertThat(ConscryptUtil.isConscryptProvider(provider)).isTrue();
+      assertThat(ConscryptUtil.providerWithReflectionOrNull()).isSameInstanceAs(provider);
+      // Confirm ConscryptUtil does not alter the registered system security provider.
+      assertThat(ConscryptUtil.providerOrNull())
+          .isSameInstanceAs(Security.getProvider(provider.getName()));
     }
   }
 
