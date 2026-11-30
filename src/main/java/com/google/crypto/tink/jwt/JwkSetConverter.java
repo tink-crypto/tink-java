@@ -24,6 +24,7 @@ import com.google.crypto.tink.internal.BigIntegerEncoding;
 import com.google.crypto.tink.internal.JsonParser;
 import com.google.crypto.tink.subtle.Base64;
 import com.google.crypto.tink.tinkkey.KeyAccess;
+import com.google.crypto.tink.util.Bytes;
 import com.google.errorprone.annotations.InlineMe;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -37,8 +38,8 @@ import java.util.Optional;
 /**
  * Provides functions to import and export public Json Web Key (JWK) sets.
  *
- * <p>The currently supported algorithms are ES256, ES384, ES512, RS256, RS384, RS512, PS256, PS384
- * and PS512.
+ * <p>The currently supported algorithms are ES256, ES384, ES512, RS256, RS384, RS512, PS256, PS384,
+ * PS512, ML-DSA-44, ML-DSA-65 and ML-DSA-87.
  */
 public final class JwkSetConverter {
 
@@ -46,7 +47,8 @@ public final class JwkSetConverter {
    * Converts a Tink KeysetHandle with JWT public keys into a Json Web Key (JWK) set.
    *
    * <p>The currently supported algorithms are ES256, ES384, ES512, RS256, RS384, RS512, PS256,
-   * PS384 and PS512. JWK is defined in https://www.rfc-editor.org/rfc/rfc7517.txt.
+   * PS384, PS512, ML-DSA-44, ML-DSA-65 and ML-DSA-87. JWK is defined in
+   * https://www.rfc-editor.org/rfc/rfc7517.txt.
    */
   public static String fromPublicKeysetHandle(KeysetHandle handle)
       throws IOException, GeneralSecurityException {
@@ -67,6 +69,8 @@ public final class JwkSetConverter {
         keys.add(convertJwtRsaSsaPkcs1Key((JwtRsaSsaPkcs1PublicKey) key));
       } else if (key instanceof JwtRsaSsaPssPublicKey) {
         keys.add(convertJwtRsaSsaPssKey((JwtRsaSsaPssPublicKey) key));
+      } else if (key instanceof JwtMlDsaPublicKey) {
+        keys.add(convertJwtMlDsaKey((JwtMlDsaPublicKey) key));
       } else {
         throw new GeneralSecurityException(
             "unsupported key with parameters " + key.getParameters());
@@ -81,8 +85,8 @@ public final class JwkSetConverter {
    * Converts a Json Web Key (JWK) set with public keys into a Tink KeysetHandle.
    *
    * <p>It requires that all keys in the set have the "alg" field set. The currently supported
-   * algorithms are ES256, ES384, ES512, RS256, RS384, RS512, PS256, PS384 and PS512. JWK is defined
-   * in https://www.rfc-editor.org/rfc/rfc7517.txt.
+   * algorithms are ES256, ES384, ES512, RS256, RS384, RS512, PS256, PS384, PS512, ML-DSA-44,
+   * ML-DSA-65 and ML-DSA-87. JWK is defined in https://www.rfc-editor.org/rfc/rfc7517.txt.
    */
   public static KeysetHandle toPublicKeysetHandle(String jwkSet)
       throws IOException, GeneralSecurityException {
@@ -117,6 +121,9 @@ public final class JwkSetConverter {
             break;
           case "ES":
             builder.addEntry(KeysetHandle.importKey(convertToEcdsaKey(jsonKey)).withRandomId());
+            break;
+          case "ML":
+            builder.addEntry(KeysetHandle.importKey(convertToMlDsaKey(jsonKey)).withRandomId());
             break;
           default:
             throw new GeneralSecurityException("unexpected alg value: " + alg);
@@ -213,6 +220,27 @@ public final class JwkSetConverter {
     jsonKey.addProperty("n", Base64.urlSafeEncode(base64urlUInt(key.getModulus())));
     jsonKey.addProperty(
         "e", Base64.urlSafeEncode(base64urlUInt(key.getParameters().getPublicExponent())));
+    jsonKey.addProperty("use", "sig");
+    jsonKey.addProperty("alg", alg);
+    JsonArray keyOps = new JsonArray();
+    keyOps.add("verify");
+    jsonKey.add("key_ops", keyOps);
+    Optional<String> kid = key.getKid();
+    if (kid.isPresent()) {
+      jsonKey.addProperty("kid", kid.get());
+    }
+    return jsonKey;
+  }
+
+  @AccessesPartialKey
+  private static JsonObject convertJwtMlDsaKey(JwtMlDsaPublicKey key) {
+    String alg = key.getParameters().getAlgorithm().getStandardName();
+    // ML-DSA keys use the "AKP" key type, see https://www.rfc-editor.org/rfc/rfc9964.html.
+    JsonObject jsonKey = new JsonObject();
+    jsonKey.addProperty("kty", "AKP");
+    jsonKey.addProperty(
+        "pub",
+        Base64.urlSafeEncode(key.getMlDsaPublicKey().getSerializedPublicKey().toByteArray()));
     jsonKey.addProperty("use", "sig");
     jsonKey.addProperty("alg", alg);
     JsonArray keyOps = new JsonArray();
@@ -453,6 +481,48 @@ public final class JwkSetConverter {
           .setPublicPoint(publicPoint)
           .build();
     }
+  }
+
+  @AccessesPartialKey
+  private static JwtMlDsaPublicKey convertToMlDsaKey(JsonObject jsonKey)
+      throws GeneralSecurityException {
+    JwtMlDsaParameters.Algorithm algorithm;
+    switch (getStringItem(jsonKey, "alg")) {
+      case "ML-DSA-44":
+        algorithm = JwtMlDsaParameters.Algorithm.ML_DSA_44;
+        break;
+      case "ML-DSA-65":
+        algorithm = JwtMlDsaParameters.Algorithm.ML_DSA_65;
+        break;
+      case "ML-DSA-87":
+        algorithm = JwtMlDsaParameters.Algorithm.ML_DSA_87;
+        break;
+      default:
+        throw new GeneralSecurityException(
+            "Unknown ML-DSA Algorithm: " + getStringItem(jsonKey, "alg"));
+    }
+    if (jsonKey.has("priv")) {
+      throw new GeneralSecurityException("importing ML-DSA private keys is not implemented");
+    }
+    expectStringItem(jsonKey, "kty", "AKP");
+    validateUseIsSig(jsonKey);
+    validateKeyOpsIsVerify(jsonKey);
+
+    // Key length is validated by MlDsaPublicKey.Builder.
+    Bytes publicKeyBytes = Bytes.copyFrom(Base64.urlSafeDecode(getStringItem(jsonKey, "pub")));
+
+    JwtMlDsaPublicKey.Builder keyBuilder =
+        JwtMlDsaPublicKey.builder().setPublicKeyBytes(publicKeyBytes);
+    if (jsonKey.has("kid")) {
+      return keyBuilder
+          .setParameters(
+              JwtMlDsaParameters.create(JwtMlDsaParameters.KidStrategy.CUSTOM, algorithm))
+          .setCustomKid(getStringItem(jsonKey, "kid"))
+          .build();
+    }
+    return keyBuilder
+        .setParameters(JwtMlDsaParameters.create(JwtMlDsaParameters.KidStrategy.IGNORED, algorithm))
+        .build();
   }
 
   /**

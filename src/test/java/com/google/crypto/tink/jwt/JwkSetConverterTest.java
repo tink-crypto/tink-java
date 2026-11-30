@@ -23,17 +23,23 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import com.google.crypto.tink.KeysetHandle;
+import com.google.crypto.tink.config.internal.TinkFipsUtil;
+import com.google.crypto.tink.signature.internal.MlDsaVerifyConscrypt;
 import com.google.crypto.tink.subtle.Base64;
 import com.google.crypto.tink.subtle.Hex;
 import com.google.crypto.tink.testing.TestUtil;
 import com.google.crypto.tink.tinkkey.KeyAccess;
+import com.google.crypto.tink.util.Bytes;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.math.BigInteger;
 import java.security.GeneralSecurityException;
+import java.security.Security;
 import java.security.spec.ECPoint;
 import java.util.Arrays;
+import org.conscrypt.Conscrypt;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.experimental.theories.DataPoints;
@@ -48,6 +54,13 @@ public final class JwkSetConverterTest {
 
   @Before
   public void setup() throws Exception {
+    try {
+      Conscrypt.checkAvailability();
+      Security.addProvider(Conscrypt.newProvider());
+    } catch (Throwable cause) {
+      // If Conscrypt is not available, tests requiring Conscrypt will be skipped because
+      // ML-DSA tests are guarded by MlDsaVerifyConscrypt.isSupported().
+    }
     JwtSignatureConfig.register();
   }
 
@@ -586,6 +599,83 @@ public final class JwkSetConverterTest {
         .build();
   }
 
+  // Arbitrary public keys with the ML-DSA-44, ML-DSA-65 and ML-DSA-87 sizes from FIPS 204. Key
+  // conversion only checks the size of an ML-DSA public key, not its value.
+  private static final byte[] mlDsa44PublicKey = createMlDsaPublicKeyBytes(1312);
+  private static final byte[] mlDsa65PublicKey = createMlDsaPublicKeyBytes(1952);
+  private static final byte[] mlDsa87PublicKey = createMlDsaPublicKeyBytes(2592);
+
+  private static final String ML_DSA_44_JWK_SET =
+      createMlDsaJwkSet("ML-DSA-44", Base64.urlSafeEncode(mlDsa44PublicKey));
+  private static final String ML_DSA_65_JWK_SET =
+      createMlDsaJwkSet("ML-DSA-65", Base64.urlSafeEncode(mlDsa65PublicKey));
+  private static final String ML_DSA_87_JWK_SET =
+      createMlDsaJwkSet("ML-DSA-87", Base64.urlSafeEncode(mlDsa87PublicKey));
+
+  private static final String ML_DSA_44_JWK_SET_KID =
+      "{\"keys\":[{\"kty\":\"AKP\",\"pub\":\""
+          + Base64.urlSafeEncode(mlDsa44PublicKey)
+          + "\",\"use\":\"sig\",\"alg\":\"ML-DSA-44\",\"key_ops\":[\"verify\"],"
+          + "\"kid\":\"ENgjPA\"}]}";
+
+  private static byte[] createMlDsaPublicKeyBytes(int size) {
+    byte[] publicKey = new byte[size];
+    for (int i = 0; i < size; i++) {
+      publicKey[i] = (byte) i;
+    }
+    return publicKey;
+  }
+
+  private static String createMlDsaJwkSet(String alg, String pub) {
+    return "{\"keys\":[{\"kty\":\"AKP\",\"pub\":\""
+        + pub
+        + "\",\"use\":\"sig\",\"alg\":\""
+        + alg
+        + "\",\"key_ops\":[\"verify\"]}]}";
+  }
+
+  private static KeysetHandle createMlDsaKeyset(
+      JwtMlDsaParameters.Algorithm algorithm, byte[] publicKey) throws Exception {
+    JwtMlDsaPublicKey key =
+        JwtMlDsaPublicKey.builder()
+            .setParameters(
+                JwtMlDsaParameters.create(JwtMlDsaParameters.KidStrategy.IGNORED, algorithm))
+            .setPublicKeyBytes(Bytes.copyFrom(publicKey))
+            .build();
+    return KeysetHandle.newBuilder()
+        .addEntry(KeysetHandle.importKey(key).withFixedId(123).makePrimary())
+        .build();
+  }
+
+  private static KeysetHandle createMlDsa44KeysetTink() throws Exception {
+    JwtMlDsaPublicKey key =
+        JwtMlDsaPublicKey.builder()
+            .setParameters(
+                JwtMlDsaParameters.create(
+                    JwtMlDsaParameters.KidStrategy.BASE64_ENCODED_KEY_ID,
+                    JwtMlDsaParameters.Algorithm.ML_DSA_44))
+            .setPublicKeyBytes(Bytes.copyFrom(mlDsa44PublicKey))
+            .setIdRequirement(282600252)
+            .build();
+    return KeysetHandle.newBuilder()
+        .addEntry(KeysetHandle.importKey(key).withFixedId(282600252).makePrimary())
+        .build();
+  }
+
+  private static KeysetHandle createMlDsa44KeysetCustomKid() throws Exception {
+    JwtMlDsaPublicKey key =
+        JwtMlDsaPublicKey.builder()
+            .setParameters(
+                JwtMlDsaParameters.create(
+                    JwtMlDsaParameters.KidStrategy.CUSTOM, JwtMlDsaParameters.Algorithm.ML_DSA_44))
+            .setPublicKeyBytes(Bytes.copyFrom(mlDsa44PublicKey))
+            .setCustomKid("ENgjPA")
+            .build();
+    return KeysetHandle.newBuilder()
+        .addEntry(KeysetHandle.importKey(key).withFixedId(123).makePrimary())
+        .build();
+  }
+
   private static byte[] getCoordinate(JsonObject jwkSet, String coordinate) throws Exception {
     return Base64.urlSafeDecode(
         jwkSet.get("keys").getAsJsonArray().get(0).getAsJsonObject().get(coordinate).getAsString());
@@ -738,6 +828,17 @@ public final class JwkSetConverterTest {
       new KeysetAndJwkSet(createEs256KeysetCustomKid(), ES256_JWK_SET_KID),
       new KeysetAndJwkSet(createRs256KeysetCustomKid(), RS256_JWK_SET_KID),
       new KeysetAndJwkSet(createPs256KeysetCustomKid(), PS256_JWK_SET_KID),
+      new KeysetAndJwkSet(
+          createMlDsaKeyset(JwtMlDsaParameters.Algorithm.ML_DSA_44, mlDsa44PublicKey),
+          ML_DSA_44_JWK_SET),
+      new KeysetAndJwkSet(
+          createMlDsaKeyset(JwtMlDsaParameters.Algorithm.ML_DSA_65, mlDsa65PublicKey),
+          ML_DSA_65_JWK_SET),
+      new KeysetAndJwkSet(
+          createMlDsaKeyset(JwtMlDsaParameters.Algorithm.ML_DSA_87, mlDsa87PublicKey),
+          ML_DSA_87_JWK_SET),
+      new KeysetAndJwkSet(createMlDsa44KeysetTink(), ML_DSA_44_JWK_SET_KID, false),
+      new KeysetAndJwkSet(createMlDsa44KeysetCustomKid(), ML_DSA_44_JWK_SET_KID),
     };
   }
 
@@ -792,86 +893,94 @@ public final class JwkSetConverterTest {
 
   @DataPoints("parameters")
   public static final JwtSignatureParameters[] parameters =
-      exceptionIsBug(
-          () ->
-              new JwtSignatureParameters[] {
-                JwtEcdsaParameters.builder()
-                    .setAlgorithm(JwtEcdsaParameters.Algorithm.ES256)
-                    .setKidStrategy(JwtEcdsaParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtEcdsaParameters.builder()
-                    .setAlgorithm(JwtEcdsaParameters.Algorithm.ES384)
-                    .setKidStrategy(JwtEcdsaParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtEcdsaParameters.builder()
-                    .setAlgorithm(JwtEcdsaParameters.Algorithm.ES512)
-                    .setKidStrategy(JwtEcdsaParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtEcdsaParameters.builder()
-                    .setAlgorithm(JwtEcdsaParameters.Algorithm.ES256)
-                    .setKidStrategy(JwtEcdsaParameters.KidStrategy.IGNORED)
-                    .build(),
-                JwtRsaSsaPkcs1Parameters.builder()
-                    .setModulusSizeBits(2048)
-                    .setPublicExponent(JwtRsaSsaPkcs1Parameters.F4)
-                    .setAlgorithm(JwtRsaSsaPkcs1Parameters.Algorithm.RS256)
-                    .setKidStrategy(JwtRsaSsaPkcs1Parameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtRsaSsaPkcs1Parameters.builder()
-                    .setModulusSizeBits(3072)
-                    .setPublicExponent(JwtRsaSsaPkcs1Parameters.F4)
-                    .setAlgorithm(JwtRsaSsaPkcs1Parameters.Algorithm.RS256)
-                    .setKidStrategy(JwtRsaSsaPkcs1Parameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtRsaSsaPkcs1Parameters.builder()
-                    .setModulusSizeBits(3072)
-                    .setPublicExponent(JwtRsaSsaPkcs1Parameters.F4)
-                    .setAlgorithm(JwtRsaSsaPkcs1Parameters.Algorithm.RS384)
-                    .setKidStrategy(JwtRsaSsaPkcs1Parameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtRsaSsaPkcs1Parameters.builder()
-                    .setModulusSizeBits(4096)
-                    .setPublicExponent(JwtRsaSsaPkcs1Parameters.F4)
-                    .setAlgorithm(JwtRsaSsaPkcs1Parameters.Algorithm.RS512)
-                    .setKidStrategy(JwtRsaSsaPkcs1Parameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtRsaSsaPkcs1Parameters.builder()
-                    .setModulusSizeBits(2048)
-                    .setPublicExponent(JwtRsaSsaPkcs1Parameters.F4)
-                    .setAlgorithm(JwtRsaSsaPkcs1Parameters.Algorithm.RS256)
-                    .setKidStrategy(JwtRsaSsaPkcs1Parameters.KidStrategy.IGNORED)
-                    .build(),
-                JwtRsaSsaPssParameters.builder()
-                    .setModulusSizeBits(2048)
-                    .setPublicExponent(JwtRsaSsaPssParameters.F4)
-                    .setAlgorithm(JwtRsaSsaPssParameters.Algorithm.PS256)
-                    .setKidStrategy(JwtRsaSsaPssParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtRsaSsaPssParameters.builder()
-                    .setModulusSizeBits(3072)
-                    .setPublicExponent(JwtRsaSsaPssParameters.F4)
-                    .setAlgorithm(JwtRsaSsaPssParameters.Algorithm.PS256)
-                    .setKidStrategy(JwtRsaSsaPssParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtRsaSsaPssParameters.builder()
-                    .setModulusSizeBits(3072)
-                    .setPublicExponent(JwtRsaSsaPssParameters.F4)
-                    .setAlgorithm(JwtRsaSsaPssParameters.Algorithm.PS384)
-                    .setKidStrategy(JwtRsaSsaPssParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtRsaSsaPssParameters.builder()
-                    .setModulusSizeBits(4096)
-                    .setPublicExponent(JwtRsaSsaPssParameters.F4)
-                    .setAlgorithm(JwtRsaSsaPssParameters.Algorithm.PS512)
-                    .setKidStrategy(JwtRsaSsaPssParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
-                    .build(),
-                JwtRsaSsaPssParameters.builder()
-                    .setModulusSizeBits(2048)
-                    .setPublicExponent(JwtRsaSsaPssParameters.F4)
-                    .setAlgorithm(JwtRsaSsaPssParameters.Algorithm.PS256)
-                    .setKidStrategy(JwtRsaSsaPssParameters.KidStrategy.IGNORED)
-                    .build(),
-              });
+      exceptionIsBug(() ->
+          new JwtSignatureParameters[] {
+            JwtEcdsaParameters.builder()
+                .setAlgorithm(JwtEcdsaParameters.Algorithm.ES256)
+                .setKidStrategy(JwtEcdsaParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtEcdsaParameters.builder()
+                .setAlgorithm(JwtEcdsaParameters.Algorithm.ES384)
+                .setKidStrategy(JwtEcdsaParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtEcdsaParameters.builder()
+                .setAlgorithm(JwtEcdsaParameters.Algorithm.ES512)
+                .setKidStrategy(JwtEcdsaParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtEcdsaParameters.builder()
+                .setAlgorithm(JwtEcdsaParameters.Algorithm.ES256)
+                .setKidStrategy(JwtEcdsaParameters.KidStrategy.IGNORED)
+                .build(),
+            JwtRsaSsaPkcs1Parameters.builder()
+                .setModulusSizeBits(2048)
+                .setPublicExponent(JwtRsaSsaPkcs1Parameters.F4)
+                .setAlgorithm(JwtRsaSsaPkcs1Parameters.Algorithm.RS256)
+                .setKidStrategy(JwtRsaSsaPkcs1Parameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtRsaSsaPkcs1Parameters.builder()
+                .setModulusSizeBits(3072)
+                .setPublicExponent(JwtRsaSsaPkcs1Parameters.F4)
+                .setAlgorithm(JwtRsaSsaPkcs1Parameters.Algorithm.RS256)
+                .setKidStrategy(JwtRsaSsaPkcs1Parameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtRsaSsaPkcs1Parameters.builder()
+                .setModulusSizeBits(3072)
+                .setPublicExponent(JwtRsaSsaPkcs1Parameters.F4)
+                .setAlgorithm(JwtRsaSsaPkcs1Parameters.Algorithm.RS384)
+                .setKidStrategy(JwtRsaSsaPkcs1Parameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtRsaSsaPkcs1Parameters.builder()
+                .setModulusSizeBits(4096)
+                .setPublicExponent(JwtRsaSsaPkcs1Parameters.F4)
+                .setAlgorithm(JwtRsaSsaPkcs1Parameters.Algorithm.RS512)
+                .setKidStrategy(JwtRsaSsaPkcs1Parameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtRsaSsaPkcs1Parameters.builder()
+                .setModulusSizeBits(2048)
+                .setPublicExponent(JwtRsaSsaPkcs1Parameters.F4)
+                .setAlgorithm(JwtRsaSsaPkcs1Parameters.Algorithm.RS256)
+                .setKidStrategy(JwtRsaSsaPkcs1Parameters.KidStrategy.IGNORED)
+                .build(),
+            JwtRsaSsaPssParameters.builder()
+                .setModulusSizeBits(2048)
+                .setPublicExponent(JwtRsaSsaPssParameters.F4)
+                .setAlgorithm(JwtRsaSsaPssParameters.Algorithm.PS256)
+                .setKidStrategy(JwtRsaSsaPssParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtRsaSsaPssParameters.builder()
+                .setModulusSizeBits(3072)
+                .setPublicExponent(JwtRsaSsaPssParameters.F4)
+                .setAlgorithm(JwtRsaSsaPssParameters.Algorithm.PS256)
+                .setKidStrategy(JwtRsaSsaPssParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtRsaSsaPssParameters.builder()
+                .setModulusSizeBits(3072)
+                .setPublicExponent(JwtRsaSsaPssParameters.F4)
+                .setAlgorithm(JwtRsaSsaPssParameters.Algorithm.PS384)
+                .setKidStrategy(JwtRsaSsaPssParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtRsaSsaPssParameters.builder()
+                .setModulusSizeBits(4096)
+                .setPublicExponent(JwtRsaSsaPssParameters.F4)
+                .setAlgorithm(JwtRsaSsaPssParameters.Algorithm.PS512)
+                .setKidStrategy(JwtRsaSsaPssParameters.KidStrategy.BASE64_ENCODED_KEY_ID)
+                .build(),
+            JwtRsaSsaPssParameters.builder()
+                .setModulusSizeBits(2048)
+                .setPublicExponent(JwtRsaSsaPssParameters.F4)
+                .setAlgorithm(JwtRsaSsaPssParameters.Algorithm.PS256)
+                .setKidStrategy(JwtRsaSsaPssParameters.KidStrategy.IGNORED)
+                .build(),
+            JwtMlDsaParameters.create(
+                JwtMlDsaParameters.KidStrategy.BASE64_ENCODED_KEY_ID,
+                JwtMlDsaParameters.Algorithm.ML_DSA_44),
+            JwtMlDsaParameters.create(
+                JwtMlDsaParameters.KidStrategy.BASE64_ENCODED_KEY_ID,
+                JwtMlDsaParameters.Algorithm.ML_DSA_65),
+            JwtMlDsaParameters.create(
+                JwtMlDsaParameters.KidStrategy.IGNORED,
+                JwtMlDsaParameters.Algorithm.ML_DSA_87),
+          });
 
   @Theory
   public void convertTinkToJwksTokenVerification_success(
@@ -879,6 +988,10 @@ public final class JwkSetConverterTest {
     if (TestUtil.isTsan()) {
       // KeysetHandle.generateNew is too slow in Tsan.
       return;
+    }
+    if (parameters instanceof JwtMlDsaParameters) {
+      Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+      Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
     }
     KeysetHandle keysetHandle = KeysetHandle.generateNew(parameters, JwtConfig2026.get());
 
@@ -1458,6 +1571,170 @@ public final class JwkSetConverterTest {
             () ->
                 JwkSetConverter.toPublicKeysetHandle(
                     "{\"keys\":[{\"alg\":\"ES256\",\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"A\",\"y\":\"AA\"}]}"));
+    assertThat(e).hasMessageThat().contains("invalid JWK key entry");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithoutUseAndKeyOps_success() throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\""
+            + Base64.urlSafeEncode(mlDsa44PublicKey)
+            + "\"}]}";
+
+    assertThat(JwkSetConverter.toPublicKeysetHandle(jwksString)).isNotNull();
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithoutAlg_throwsGeneralSecurityException()
+      throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"pub\":\"" + Base64.urlSafeEncode(mlDsa44PublicKey) + "\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class, () -> JwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("alg not found");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithUnknownAlg_throwsGeneralSecurityException()
+      throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-99\",\"pub\":\""
+            + Base64.urlSafeEncode(mlDsa44PublicKey)
+            + "\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class, () -> JwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("Unknown ML-DSA Algorithm: ML-DSA-99");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithoutKty_throwsGeneralSecurityException()
+      throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString =
+        "{\"keys\":[{\"alg\":\"ML-DSA-44\",\"pub\":\""
+            + Base64.urlSafeEncode(mlDsa44PublicKey)
+            + "\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class, () -> JwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("kty not found");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithInvalidKty_throwsGeneralSecurityException()
+      throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"EC\",\"alg\":\"ML-DSA-44\",\"pub\":\""
+            + Base64.urlSafeEncode(mlDsa44PublicKey)
+            + "\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class, () -> JwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("unexpected kty value: EC");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithoutPub_throwsGeneralSecurityException()
+      throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString = "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class, () -> JwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("pub not found");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithPublicKeyOfOtherAlg_throwsGeneralSecurityException()
+      throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-65\",\"pub\":\""
+            + Base64.urlSafeEncode(mlDsa44PublicKey)
+            + "\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class, () -> JwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("Incorrect public key size for ML-DSA-65");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithInvalidUse_throwsGeneralSecurityException()
+      throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\""
+            + Base64.urlSafeEncode(mlDsa44PublicKey)
+            + "\",\"use\":\"enc\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class, () -> JwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("unexpected use value: enc");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithInvalidKeyOps_throwsGeneralSecurityException()
+      throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\""
+            + Base64.urlSafeEncode(mlDsa44PublicKey)
+            + "\",\"key_ops\":[\"sign\"]}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class, () -> JwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("unexpected keyOps value: sign");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaPrivateKey_throwsGeneralSecurityException()
+      throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\""
+            + Base64.urlSafeEncode(mlDsa44PublicKey)
+            + "\",\"priv\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class, () -> JwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("importing ML-DSA private keys is not implemented");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_badBase64InMlDsaKey_throwsGeneralSecurityException()
+      throws Exception {
+    Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
+    Assume.assumeTrue(MlDsaVerifyConscrypt.isSupported());
+    String jwksString = "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\"A\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class, () -> JwkSetConverter.toPublicKeysetHandle(jwksString));
     assertThat(e).hasMessageThat().contains("invalid JWK key entry");
   }
 
