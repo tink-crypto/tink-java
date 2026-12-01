@@ -236,6 +236,29 @@ public final class RsaAsn1Util {
   }
 
   /**
+   * Takes a PKCS#1 encoded public key and returns the ASN.1 encoded X.509 SubjectPublicKeyInfo as
+   * per https://www.rfc-editor.org/info/rfc5280/#section-4.1 and
+   * https://www.rfc-editor.org/info/rfc3279/#section-2.3.1:
+   *
+   * <pre>{@code
+   * SubjectPublicKeyInfo ::= SEQUENCE {
+   *   algorithm         AlgorithmIdentifier,
+   *   subjectPublicKey  BIT STRING
+   * }
+   * }</pre>
+   *
+   * <p>with the algorithm rsaEncryption (1.2.840.113549.1.1.1) and NULL parameters. This is the
+   * encoding of a plain RSA public key: it does not specify the signature scheme (RSA SSA PKCS1 or
+   * RSA SSA PSS) or its parameters.
+   */
+  public static byte[] createSubjectPublicKeyInfo(byte[] pkcs1PublicKey) {
+    List<byte[]> elements = new ArrayList<>();
+    elements.add(rsaEncryptionOid);
+    elements.add(Asn1EncodingUtil.createBitString(pkcs1PublicKey));
+    return Asn1EncodingUtil.createSequence(elements);
+  }
+
+  /**
    * Parses a PKCS#1 encoded RSA private key and constructs a Tink {@link RsaSsaPssPrivateKey} using
    * the provided {@link RsaSsaPssParameters}.
    *

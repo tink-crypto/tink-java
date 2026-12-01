@@ -178,6 +178,17 @@ public final class RsaAsn1UtilTest {
   }
 
   @Test
+  public void createSubjectPublicKeyInfo_matchesExpectedHardcodedOutput() {
+    byte[] inputPkcs1 = Hex.decode(HARDCODED_PUBLIC_KEY_HEX);
+    String expectedOutputHex =
+        "30820122300d06092a864886f70d01010105000382010f00" + HARDCODED_PUBLIC_KEY_HEX;
+
+    byte[] result = RsaAsn1Util.createSubjectPublicKeyInfo(inputPkcs1);
+
+    assertThat(Hex.encode(result)).isEqualTo(expectedOutputHex);
+  }
+
+  @Test
   public void pkcs1RsaKeyToRsaSsaPssPrivateKey_works() throws Exception {
     RsaSsaPssParameters params =
         RsaSsaPssParameters.builder()
