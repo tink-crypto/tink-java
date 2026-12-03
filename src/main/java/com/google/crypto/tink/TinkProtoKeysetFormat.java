@@ -78,10 +78,10 @@ public final class TinkProtoKeysetFormat {
         "com.google.crypto.tink.RegistryConfiguration",
         "com.google.crypto.tink.TinkProtoKeysetFormat"
       })
-  @Deprecated // This function should be inlined.
   @SuppressWarnings("UnusedException")
-  public static byte[] serializeKeyset(KeysetHandle keysetHandle, SecretKeyAccess access)
-      throws GeneralSecurityException {
+  @Deprecated
+  public static byte[] serializeKeyset(
+      KeysetHandle keysetHandle, SecretKeyAccess access) throws GeneralSecurityException {
     return serializeKeyset(keysetHandle, access, RegistryConfiguration.get());
   }
 
