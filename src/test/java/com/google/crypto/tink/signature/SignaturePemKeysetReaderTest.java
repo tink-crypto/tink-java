@@ -25,6 +25,7 @@ import com.google.crypto.tink.KeysetReader;
 import com.google.crypto.tink.LegacyKeysetSerialization;
 import com.google.crypto.tink.PemKeyType;
 import com.google.crypto.tink.PublicKeyVerify;
+import com.google.crypto.tink.RegistryConfiguration;
 import com.google.crypto.tink.internal.Util;
 import com.google.crypto.tink.proto.Keyset;
 import com.google.crypto.tink.signature.internal.EcdsaProtoSerialization;
@@ -634,7 +635,9 @@ public final class SignaturePemKeysetReaderTest {
             .addPem(rsaPem, PemKeyType.RSA_SIGN_PKCS1_2048_SHA256)
             .addPem(ecPem, PemKeyType.ECDSA_P256_SHA256)
             .build();
-    KeysetHandle legacyHandle = LegacyKeysetSerialization.parseKeysetWithoutSecret(keysetReader);
+    KeysetHandle legacyHandle =
+        LegacyKeysetSerialization.parseKeysetWithoutSecret(
+            keysetReader, RegistryConfiguration.get());
 
     // verify that legacyHandle has the same keys, except for the key IDs.
     assertThat(legacyHandle.size()).isEqualTo(3);

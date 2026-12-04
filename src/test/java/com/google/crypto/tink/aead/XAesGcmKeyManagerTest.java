@@ -92,7 +92,8 @@ public final class XAesGcmKeyManagerTest {
             RegistryConfiguration.get());
     ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
     KeysetWriter keysetWriter = BinaryKeysetWriter.withOutputStream(outputStream);
-    LegacyKeysetSerialization.serializeKeyset(handle, keysetWriter, InsecureSecretKeyAccess.get());
+    LegacyKeysetSerialization.serializeKeyset(
+        handle, keysetWriter, InsecureSecretKeyAccess.get(), RegistryConfiguration.get());
   }
 
   @Test
