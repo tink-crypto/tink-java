@@ -1,16 +1,15 @@
 {
-  "primaryKeyId":96504335,
+  "primaryKeyId": 2263516606,
   "key": [
     {
       "keyData": {
-        "typeUrl":"type.googleapis.com/google.crypto.tink.JwtEcdsaPrivateKey",
-        "value":"EkYQARogDmw3kN7T6B0Bns5TmMquTQpVFlhvSeyzk8lu+r7beZAiIEv5oA4WPcdZRC9ZrdzrDacMxI/FKdPDaEF4HBZkIju8GiEAlsg6HHuBlZlpbniu0B6MIjnPbv0ETNKRqr3XYLJSizI=",
-        "keyMaterialType":"ASYMMETRIC_PRIVATE"
+        "typeUrl": "type.googleapis.com/google.crypto.tink.JwtEcdsaPrivateKey",
+        "value": "EmgQAhoxAAv6RBM3c237aFeUczVDpO5ATNn8ov1gQhrscdKbkof02Epl5dl8EGPNXMkZrMcyTiIxANObR4OdfgNr2nqZPzJ1XHWirjQmVla5gISij4n+rGy+6jZ71/mTdCX2ICFp4Bf/URoxAFX6TvFnR8Muc82bDxvCtzd5vOzboTP07J3N5xsnevbRy4DeWhZnAaqTMELVAbeisw==",
+        "keyMaterialType": "ASYMMETRIC_PRIVATE"
       },
-      "status":"ENABLED",
-      "keyId":96504335,
-      "outputPrefixType":"TINK"
+      "status": "ENABLED",
+      "keyId": 2263516606,
+      "outputPrefixType": "TINK"
     }
   ]
 }
-
