@@ -85,6 +85,12 @@ public final class HpkeParameters extends HybridParameters {
 
     public static final KemId X_WING = new KemId("XWING", 0x647a);
 
+    // ML-KEM-768 and ML-KEM-1024 as defined in
+    // https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/.
+    // Only supported with KdfId.HKDF_SHA256.
+    public static final KemId ML_KEM_768 = new KemId("MLKEM_768", 0x0041);
+    public static final KemId ML_KEM_1024 = new KemId("MLKEM_1024", 0x0042);
+
     private KemId(String name, int value) {
       super(name, value);
     }
@@ -171,6 +177,10 @@ public final class HpkeParameters extends HybridParameters {
 
       if (kem.equals(KemId.X_WING) && !kdf.equals(KdfId.HKDF_SHA256)) {
         throw new GeneralSecurityException("Only SHA256 KDF is supported with X-Wing KEM");
+      }
+      if ((kem.equals(KemId.ML_KEM_768) || kem.equals(KemId.ML_KEM_1024))
+          && !kdf.equals(KdfId.HKDF_SHA256)) {
+        throw new GeneralSecurityException("Only SHA256 KDF is supported with ML-KEM KEMs");
       }
       return new HpkeParameters(kem, kdf, aead, variant);
     }

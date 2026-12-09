@@ -38,7 +38,7 @@ public final class HpkeParametersTest {
         HpkeParameters.Variant.NO_PREFIX,
       };
 
-  @DataPoints("kemIds") // Note that X_WING is not included here.
+  @DataPoints("kemIds") // Note that X_WING and ML-KEM are not included here.
   public static final HpkeParameters.KemId[] KEM_IDS =
       new HpkeParameters.KemId[] {
         HpkeParameters.KemId.DHKEM_P256_HKDF_SHA256,
@@ -47,12 +47,24 @@ public final class HpkeParametersTest {
         HpkeParameters.KemId.DHKEM_X25519_HKDF_SHA256,
       };
 
+  @DataPoints("mlKemIds")
+  public static final HpkeParameters.KemId[] mlKemIds =
+      new HpkeParameters.KemId[] {
+        HpkeParameters.KemId.ML_KEM_768, HpkeParameters.KemId.ML_KEM_1024,
+      };
+
   @DataPoints("kdfIds")
   public static final HpkeParameters.KdfId[] KDF_IDS =
       new HpkeParameters.KdfId[] {
         HpkeParameters.KdfId.HKDF_SHA256,
         HpkeParameters.KdfId.HKDF_SHA384,
         HpkeParameters.KdfId.HKDF_SHA512,
+      };
+
+  @DataPoints("kdfIdsOtherThanHkdfSha256")
+  public static final HpkeParameters.KdfId[] kdfIdsOtherThanHkdfSha256 =
+      new HpkeParameters.KdfId[] {
+        HpkeParameters.KdfId.HKDF_SHA384, HpkeParameters.KdfId.HKDF_SHA512,
       };
 
   @DataPoints("aeadIds")
@@ -137,6 +149,52 @@ public final class HpkeParametersTest {
     assertThat(params.getKemId()).isEqualTo(HpkeParameters.KemId.X_WING);
     assertThat(params.getKdfId()).isEqualTo(HpkeParameters.KdfId.HKDF_SHA256);
     assertThat(params.getAeadId()).isEqualTo(aeadId);
+  }
+
+  @Theory
+  public void buildParameters_mlKemFailsWhenNotHkdfSha256(
+      @FromDataPoints("variants") HpkeParameters.Variant variant,
+      @FromDataPoints("mlKemIds") HpkeParameters.KemId kemId,
+      @FromDataPoints("kdfIdsOtherThanHkdfSha256") HpkeParameters.KdfId kdfId,
+      @FromDataPoints("aeadIds") HpkeParameters.AeadId aeadId)
+      throws Exception {
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            HpkeParameters.builder()
+                .setVariant(variant)
+                .setKemId(kemId)
+                .setKdfId(kdfId)
+                .setAeadId(aeadId)
+                .build());
+  }
+
+  @Theory
+  public void buildParameters_mlKemWorksWithHkdfSha256(
+      @FromDataPoints("variants") HpkeParameters.Variant variant,
+      @FromDataPoints("mlKemIds") HpkeParameters.KemId kemId,
+      @FromDataPoints("aeadIds") HpkeParameters.AeadId aeadId)
+      throws Exception {
+    HpkeParameters params =
+        HpkeParameters.builder()
+            .setVariant(variant)
+            .setKemId(kemId)
+            .setKdfId(HpkeParameters.KdfId.HKDF_SHA256)
+            .setAeadId(aeadId)
+            .build();
+
+    assertThat(params.getVariant()).isEqualTo(variant);
+    assertThat(params.getKemId()).isEqualTo(kemId);
+    assertThat(params.getKdfId()).isEqualTo(HpkeParameters.KdfId.HKDF_SHA256);
+    assertThat(params.getAeadId()).isEqualTo(aeadId);
+  }
+
+  @Test
+  public void mlKemIds_haveExpectedValues() throws Exception {
+    assertThat(HpkeParameters.KemId.ML_KEM_768.getValue()).isEqualTo(0x0041);
+    assertThat(HpkeParameters.KemId.ML_KEM_1024.getValue()).isEqualTo(0x0042);
+    assertThat(HpkeParameters.KemId.ML_KEM_768.toString()).isEqualTo("MLKEM_768(0x0041)");
+    assertThat(HpkeParameters.KemId.ML_KEM_1024.toString()).isEqualTo("MLKEM_1024(0x0042)");
   }
 
   @Test
