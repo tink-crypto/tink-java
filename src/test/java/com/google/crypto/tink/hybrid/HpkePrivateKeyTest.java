@@ -64,6 +64,26 @@ public final class HpkePrivateKeyTest {
             HpkeParameters.KemId.DHKEM_P521_HKDF_SHA512, EllipticCurves.CurveType.NIST_P521, 66),
       };
 
+  private static final class MlKemTestVector {
+    final HpkeParameters.KemId kemId;
+    final int publicKeyLength;
+    // Length of the expanded decapsulation key from FIPS 203, which Tink does not accept.
+    final int expandedPrivateKeyLength;
+
+    MlKemTestVector(HpkeParameters.KemId kemId, int publicKeyLength, int expandedPrivateKeyLength) {
+      this.kemId = kemId;
+      this.publicKeyLength = publicKeyLength;
+      this.expandedPrivateKeyLength = expandedPrivateKeyLength;
+    }
+  }
+
+  @DataPoints("mlKemTestVectors")
+  public static final MlKemTestVector[] mlKemTestVectors =
+      new MlKemTestVector[] {
+        new MlKemTestVector(HpkeParameters.KemId.ML_KEM_768, 1184, 2400),
+        new MlKemTestVector(HpkeParameters.KemId.ML_KEM_1024, 1568, 3168),
+      };
+
   @Theory
   public void createNistCurvePrivateKey(@FromDataPoints("nistKemTuples") NistKemTuple tuple)
       throws Exception {
@@ -258,6 +278,58 @@ public final class HpkePrivateKeyTest {
 
     assertThrows(GeneralSecurityException.class, () -> HpkePrivateKey.create(publicKey, tooShort));
     assertThrows(GeneralSecurityException.class, () -> HpkePrivateKey.create(publicKey, tooLong));
+  }
+
+  @Theory
+  public void createMlKemPrivateKey(@FromDataPoints("mlKemTestVectors") MlKemTestVector testVector)
+      throws Exception {
+    HpkeParameters params =
+        HpkeParameters.builder()
+            .setVariant(HpkeParameters.Variant.NO_PREFIX)
+            .setKemId(testVector.kemId)
+            .setKdfId(HpkeParameters.KdfId.HKDF_SHA256)
+            .setAeadId(HpkeParameters.AeadId.AES_128_GCM)
+            .build();
+    byte[] publicKeyBytes = new byte[testVector.publicKeyLength];
+    Arrays.fill(publicKeyBytes, (byte) 137);
+    HpkePublicKey publicKey =
+        HpkePublicKey.create(params, Bytes.copyFrom(publicKeyBytes), /* idRequirement= */ null);
+    byte[] privateKeyBytes = new byte[64];
+    Arrays.fill(privateKeyBytes, (byte) 42);
+
+    HpkePrivateKey privateKey =
+        HpkePrivateKey.create(
+            publicKey, SecretBytes.copyFrom(privateKeyBytes, InsecureSecretKeyAccess.get()));
+
+    assertThat(privateKey.getParameters()).isEqualTo(params);
+    assertThat(privateKey.getPublicKey().equalsKey(publicKey)).isTrue();
+    assertThat(privateKey.getPrivateKeyBytes().toByteArray(InsecureSecretKeyAccess.get()))
+        .isEqualTo(privateKeyBytes);
+  }
+
+  @Theory
+  public void createMlKemPrivateKey_failsWithWrongKeyLength(
+      @FromDataPoints("mlKemTestVectors") MlKemTestVector testVector) throws Exception {
+    HpkeParameters params =
+        HpkeParameters.builder()
+            .setVariant(HpkeParameters.Variant.NO_PREFIX)
+            .setKemId(testVector.kemId)
+            .setKdfId(HpkeParameters.KdfId.HKDF_SHA256)
+            .setAeadId(HpkeParameters.AeadId.AES_128_GCM)
+            .build();
+    byte[] publicKeyBytes = new byte[testVector.publicKeyLength];
+    Arrays.fill(publicKeyBytes, (byte) 137);
+    HpkePublicKey publicKey =
+        HpkePublicKey.create(params, Bytes.copyFrom(publicKeyBytes), /* idRequirement= */ null);
+    SecretBytes tooShort = SecretBytes.copyFrom(new byte[63], InsecureSecretKeyAccess.get());
+    SecretBytes tooLong = SecretBytes.copyFrom(new byte[65], InsecureSecretKeyAccess.get());
+    SecretBytes expanded =
+        SecretBytes.copyFrom(
+            new byte[testVector.expandedPrivateKeyLength], InsecureSecretKeyAccess.get());
+
+    assertThrows(GeneralSecurityException.class, () -> HpkePrivateKey.create(publicKey, tooShort));
+    assertThrows(GeneralSecurityException.class, () -> HpkePrivateKey.create(publicKey, tooLong));
+    assertThrows(GeneralSecurityException.class, () -> HpkePrivateKey.create(publicKey, expanded));
   }
 
   @Test

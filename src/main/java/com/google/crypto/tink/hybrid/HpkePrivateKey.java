@@ -79,6 +79,14 @@ public final class HpkePrivateKey extends HybridPrivateKey {
       }
       return;
     }
+    // ML-KEM private keys are the 64-byte seed (d || z) from FIPS 203, see
+    // https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/.
+    if (kemId == HpkeParameters.KemId.ML_KEM_768 || kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      if (keyLengthInBytes != 64) {
+        throw new GeneralSecurityException(String.format(parameterizedErrorMessage, 64));
+      }
+      return;
+    }
     throw new GeneralSecurityException("Unable to validate private key length for " + kemId);
   }
 
@@ -105,7 +113,7 @@ public final class HpkePrivateKey extends HybridPrivateKey {
    * Confirms that the private key encoded as {@code privateKeyBytes} corresponds to the public key
    * encoded as {@code publicKeyBytes} given the HPKE {@code kemId}.
    *
-   * NOTE: for X-Wing, the key pair cannot be verified.
+   * NOTE: for X-Wing and ML-KEM, the key pair cannot be verified.
    */
   private static void validateKeyPair(
       HpkeParameters.KemId kemId, byte[] publicKeyBytes, byte[] privateKeyBytes)
@@ -137,14 +145,18 @@ public final class HpkePrivateKey extends HybridPrivateKey {
       // No validation for X-Wing.
       return;
     }
+    if (kemId == HpkeParameters.KemId.ML_KEM_768 || kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      // No validation for ML-KEM.
+      return;
+    }
     throw new IllegalArgumentException("Unable to validate key pair for " + kemId);
   }
 
   /**
    * Creates a new HPKE private key.
    *
-   * <p>IMPORTANT: this will NOT validate X_WING key pairs' correctness, only the private key
-   * length.
+   * <p>IMPORTANT: this will NOT validate X_WING, ML_KEM_768, or ML_KEM_1024 key pairs'
+   * correctness, only the private key length.
    *
    * @param publicKey Corresponding HPKE public key for this private key
    * @param privateKeyBytes Private key encoded according to

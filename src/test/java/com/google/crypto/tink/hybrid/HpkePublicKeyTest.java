@@ -60,6 +60,23 @@ public final class HpkePublicKeyTest {
             HpkeParameters.KemId.DHKEM_P521_HKDF_SHA512, EllipticCurves.CurveType.NIST_P521),
       };
 
+  private static final class MlKemTestVector {
+    final HpkeParameters.KemId kemId;
+    final int publicKeyLength;
+
+    MlKemTestVector(HpkeParameters.KemId kemId, int publicKeyLength) {
+      this.kemId = kemId;
+      this.publicKeyLength = publicKeyLength;
+    }
+  }
+
+  @DataPoints("mlKemTestVectors")
+  public static final MlKemTestVector[] mlKemTestVectors =
+      new MlKemTestVector[] {
+        new MlKemTestVector(HpkeParameters.KemId.ML_KEM_768, 1184),
+        new MlKemTestVector(HpkeParameters.KemId.ML_KEM_1024, 1568),
+      };
+
   @Theory
   public void createNistCurvePublicKey(@FromDataPoints("nistKemTuples") NistKemTuple tuple)
       throws Exception {
@@ -201,6 +218,55 @@ public final class HpkePublicKeyTest {
     assertThrows(
         GeneralSecurityException.class,
         () -> HpkePublicKey.create(params, tooLong, /* idRequirement= */ null));
+  }
+
+  @Theory
+  public void createMlKemPublicKey(@FromDataPoints("mlKemTestVectors") MlKemTestVector testVector)
+      throws Exception {
+    HpkeParameters params =
+        HpkeParameters.builder()
+            .setVariant(HpkeParameters.Variant.NO_PREFIX)
+            .setKemId(testVector.kemId)
+            .setKdfId(HpkeParameters.KdfId.HKDF_SHA256)
+            .setAeadId(HpkeParameters.AeadId.AES_128_GCM)
+            .build();
+    byte[] publicKeyBytes = new byte[testVector.publicKeyLength];
+    Arrays.fill(publicKeyBytes, (byte) 137);
+
+    HpkePublicKey publicKey =
+        HpkePublicKey.create(params, Bytes.copyFrom(publicKeyBytes), /* idRequirement= */ null);
+
+    assertThat(publicKey.getPublicKeyBytes()).isEqualTo(Bytes.copyFrom(publicKeyBytes));
+    assertThat(publicKey.getOutputPrefix()).isEqualTo(Bytes.copyFrom(new byte[] {}));
+    assertThat(publicKey.getParameters()).isEqualTo(params);
+    assertThat(publicKey.getIdRequirementOrNull()).isNull();
+  }
+
+  @Theory
+  public void createMlKemPublicKey_failsWithWrongKeyLength(
+      @FromDataPoints("mlKemTestVectors") MlKemTestVector testVector) throws Exception {
+    HpkeParameters params =
+        HpkeParameters.builder()
+            .setVariant(HpkeParameters.Variant.NO_PREFIX)
+            .setKemId(testVector.kemId)
+            .setKdfId(HpkeParameters.KdfId.HKDF_SHA256)
+            .setAeadId(HpkeParameters.AeadId.AES_128_GCM)
+            .build();
+    Bytes tooShort = Bytes.copyFrom(new byte[testVector.publicKeyLength - 1]);
+    Bytes tooLong = Bytes.copyFrom(new byte[testVector.publicKeyLength + 1]);
+    // ML-KEM-768 and ML-KEM-1024 public keys must not be accepted for the other KEM.
+    Bytes otherMlKemLength =
+        Bytes.copyFrom(new byte[testVector.kemId == HpkeParameters.KemId.ML_KEM_768 ? 1568 : 1184]);
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkePublicKey.create(params, tooShort, /* idRequirement= */ null));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkePublicKey.create(params, tooLong, /* idRequirement= */ null));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkePublicKey.create(params, otherMlKemLength, /* idRequirement= */ null));
   }
 
   /** Copied from {@link EllipticCurves#pointEncode} to bypass point validation. */

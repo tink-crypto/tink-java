@@ -97,6 +97,20 @@ public final class HpkePublicKey extends HybridPublicKey {
       }
       return;
     }
+    // ML-KEM key lengths from 'Npk' column in Table 2 (Section 8.1) of
+    // https://datatracker.ietf.org/doc/html/draft-ietf-hpke-pq-05#section-8.1.
+    if (kemId == HpkeParameters.KemId.ML_KEM_768) {
+      if (keyLengthInBytes != 1184) {
+        throw new GeneralSecurityException(String.format(parameterizedErrorMessage, 1184));
+      }
+      return;
+    }
+    if (kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      if (keyLengthInBytes != 1568) {
+        throw new GeneralSecurityException(String.format(parameterizedErrorMessage, 1568));
+      }
+      return;
+    }
     throw new GeneralSecurityException("Unable to validate public key length for " + kemId);
   }
 
