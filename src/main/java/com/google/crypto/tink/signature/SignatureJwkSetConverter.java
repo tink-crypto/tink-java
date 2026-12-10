@@ -37,7 +37,7 @@ import java.security.spec.ECPoint;
  * signature keys.
  *
  * <p>The currently supported algorithms are ES256, ES384, ES512, EdDSA, RS256, RS384, RS512, PS256,
- * PS384 and PS512.
+ * PS384, PS512, ML-DSA-44, ML-DSA-65 and ML-DSA-87.
  *
  * <p>Only keys with {@code NO_PREFIX} variant are supported for export. All imported keys will have
  * {@code NO_PREFIX} variant, and the {@code kid} field in the JWK will be ignored.
@@ -69,6 +69,8 @@ public final class SignatureJwkSetConverter {
         keys.add(convertRsaSsaPkcs1Key((RsaSsaPkcs1PublicKey) key));
       } else if (key instanceof RsaSsaPssPublicKey) {
         keys.add(convertRsaSsaPssKey((RsaSsaPssPublicKey) key));
+      } else if (key instanceof MlDsaPublicKey) {
+        keys.add(convertMlDsaKey((MlDsaPublicKey) key));
       } else {
         throw new GeneralSecurityException(
             "unsupported key with parameters " + key.getParameters());
@@ -121,6 +123,9 @@ public final class SignatureJwkSetConverter {
             } else {
               throw new GeneralSecurityException("unexpected alg value for RSA key: " + alg);
             }
+            break;
+          case "AKP":
+            builder.addEntry(KeysetHandle.importKey(convertToMlDsaKey(jsonKey)).withRandomId());
             break;
           default:
             throw new GeneralSecurityException("unexpected kty value: " + kty);
@@ -278,6 +283,34 @@ public final class SignatureJwkSetConverter {
     jsonKey.addProperty("n", Base64.urlSafeEncode(base64urlUInt(key.getModulus())));
     jsonKey.addProperty(
         "e", Base64.urlSafeEncode(base64urlUInt(key.getParameters().getPublicExponent())));
+    jsonKey.addProperty("use", "sig");
+    jsonKey.addProperty("alg", alg);
+    JsonArray keyOps = new JsonArray();
+    keyOps.add("verify");
+    jsonKey.add("key_ops", keyOps);
+    return jsonKey;
+  }
+
+  @AccessesPartialKey
+  private static JsonObject convertMlDsaKey(MlDsaPublicKey key) throws GeneralSecurityException {
+    if (key.getParameters().getVariant() != MlDsaParameters.Variant.NO_PREFIX) {
+      throw new GeneralSecurityException("only keys with NO_PREFIX can be exported");
+    }
+    String alg;
+    MlDsaParameters.MlDsaInstance instance = key.getParameters().getMlDsaInstance();
+    if (instance.equals(MlDsaParameters.MlDsaInstance.ML_DSA_44)) {
+      alg = "ML-DSA-44";
+    } else if (instance.equals(MlDsaParameters.MlDsaInstance.ML_DSA_65)) {
+      alg = "ML-DSA-65";
+    } else if (instance.equals(MlDsaParameters.MlDsaInstance.ML_DSA_87)) {
+      alg = "ML-DSA-87";
+    } else {
+      throw new GeneralSecurityException("unknown ML-DSA instance");
+    }
+    // ML-DSA keys use the "AKP" key type, see https://www.rfc-editor.org/rfc/rfc9964.html.
+    JsonObject jsonKey = new JsonObject();
+    jsonKey.addProperty("kty", "AKP");
+    jsonKey.addProperty("pub", Base64.urlSafeEncode(key.getSerializedPublicKey().toByteArray()));
     jsonKey.addProperty("use", "sig");
     jsonKey.addProperty("alg", alg);
     JsonArray keyOps = new JsonArray();
@@ -466,6 +499,63 @@ public final class SignatureJwkSetConverter {
                 .build())
         .setModulus(modulus)
         .build();
+  }
+
+  @AccessesPartialKey
+  private static MlDsaPublicKey convertToMlDsaKey(JsonObject jsonKey)
+      throws GeneralSecurityException {
+    MlDsaParameters.MlDsaInstance instance;
+    switch (getStringItem(jsonKey, "alg")) {
+      case "ML-DSA-44":
+        instance = MlDsaParameters.MlDsaInstance.ML_DSA_44;
+        break;
+      case "ML-DSA-65":
+        instance = MlDsaParameters.MlDsaInstance.ML_DSA_65;
+        break;
+      case "ML-DSA-87":
+        instance = MlDsaParameters.MlDsaInstance.ML_DSA_87;
+        break;
+      default:
+        throw new GeneralSecurityException(
+            "Unknown ML-DSA Algorithm: " + getStringItem(jsonKey, "alg"));
+    }
+    if (jsonKey.has("priv")) {
+      throw new GeneralSecurityException("importing ML-DSA private keys is not implemented");
+    }
+    expectStringItem(jsonKey, "kty", "AKP");
+    validateUseIsSig(jsonKey);
+    validateKeyOpsIsVerify(jsonKey);
+
+    Bytes publicKeyBytes = Bytes.copyFrom(strictUrlSafeDecode(getStringItem(jsonKey, "pub")));
+    return MlDsaPublicKey.builder()
+        .setParameters(MlDsaParameters.create(instance, MlDsaParameters.Variant.NO_PREFIX))
+        .setSerializedPublicKey(publicKeyBytes)
+        .build();
+  }
+
+  private static boolean isValidUrlsafeBase64Char(char c) {
+    return ((c >= 'a') && (c <= 'z'))
+        || ((c >= 'A') && (c <= 'Z'))
+        || ((c >= '0') && (c <= '9'))
+        || (c == '-')
+        || (c == '_');
+  }
+
+  private static byte[] strictUrlSafeDecode(String encodedData) throws GeneralSecurityException {
+    for (int i = 0; i < encodedData.length(); i++) {
+      if (!isValidUrlsafeBase64Char(encodedData.charAt(i))) {
+        throw new GeneralSecurityException("invalid base64url encoding");
+      }
+    }
+    try {
+      byte[] data = Base64.urlSafeDecode(encodedData);
+      if (!Base64.urlSafeEncode(data).equals(encodedData)) {
+        throw new GeneralSecurityException("invalid base64url encoding: not canonical");
+      }
+      return data;
+    } catch (IllegalArgumentException ex) {
+      throw new GeneralSecurityException("invalid base64url encoding", ex);
+    }
   }
 
   private static String getStringItem(JsonObject obj, String name) throws GeneralSecurityException {

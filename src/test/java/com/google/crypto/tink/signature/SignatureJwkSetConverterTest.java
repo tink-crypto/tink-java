@@ -24,8 +24,12 @@ import com.google.crypto.tink.AccessesPartialKey;
 import com.google.crypto.tink.KeysetHandle;
 import com.google.crypto.tink.PublicKeyVerify;
 import com.google.crypto.tink.internal.JsonParser;
+import com.google.crypto.tink.internal.Util;
+import com.google.crypto.tink.signature.MlDsaParameters.MlDsaInstance;
+import com.google.crypto.tink.signature.internal.MlDsaVerifyConscrypt;
 import com.google.crypto.tink.signature.internal.testing.EcdsaTestUtil;
 import com.google.crypto.tink.signature.internal.testing.Ed25519TestUtil;
+import com.google.crypto.tink.signature.internal.testing.MlDsaTestUtil;
 import com.google.crypto.tink.signature.internal.testing.RsaSsaPkcs1TestUtil;
 import com.google.crypto.tink.signature.internal.testing.RsaSsaPssTestUtil;
 import com.google.crypto.tink.signature.internal.testing.SignatureTestVector;
@@ -35,10 +39,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.math.BigInteger;
 import java.security.GeneralSecurityException;
+import java.security.Security;
 import java.security.spec.ECPoint;
 import java.util.Arrays;
 import java.util.stream.Stream;
+import org.conscrypt.Conscrypt;
 import org.junit.Assume;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.experimental.theories.DataPoints;
 import org.junit.experimental.theories.FromDataPoints;
@@ -48,6 +55,21 @@ import org.junit.runner.RunWith;
 
 @RunWith(Theories.class)
 public final class SignatureJwkSetConverterTest {
+
+  @BeforeClass
+  public static void setUp() throws Exception {
+    if (!Util.isAndroid() && conscryptIsAvailable()) {
+      Security.addProvider(Conscrypt.newProvider());
+    }
+  }
+
+  private static boolean conscryptIsAvailable() {
+    try {
+      return Conscrypt.isAvailable();
+    } catch (Throwable e) {
+      return false;
+    }
+  }
 
   @Test
   public void convertEcdsaJwkSet() throws Exception {
@@ -122,6 +144,25 @@ public final class SignatureJwkSetConverterTest {
     assertThat(jsonKey.has("kid")).isFalse();
     assertThat(jsonKey.get("alg").getAsString()).isEqualTo("PS256");
     assertThat(jsonKey.get("kty").getAsString()).isEqualTo("RSA");
+  }
+
+  @Test
+  public void convertMlDsaJwkSet() throws Exception {
+    KeysetHandle publicHandle = createMlDsaKeyset(MlDsaInstance.ML_DSA_44, mlDsa44PublicKey);
+
+    String jwkSet = SignatureJwkSetConverter.fromPublicKeysetHandle(publicHandle);
+    KeysetHandle importedHandle = SignatureJwkSetConverter.toPublicKeysetHandle(jwkSet);
+
+    assertThat(importedHandle.size()).isEqualTo(1);
+    assertThat(importedHandle.getAt(0).getKey().equalsKey(publicHandle.getAt(0).getKey())).isTrue();
+
+    JsonObject jsonKeyset = JsonParser.parse(jwkSet).getAsJsonObject();
+    JsonArray jsonKeys = jsonKeyset.get("keys").getAsJsonArray();
+    JsonObject jsonKey = jsonKeys.get(0).getAsJsonObject();
+    assertThat(jsonKey.has("kid")).isFalse();
+    assertThat(jsonKey.get("alg").getAsString()).isEqualTo("ML-DSA-44");
+    assertThat(jsonKey.get("kty").getAsString()).isEqualTo("AKP");
+    assertThat(jsonKey.get("pub").getAsString()).isEqualTo(ML_DSA_44_PUB);
   }
 
   @Test
@@ -206,7 +247,8 @@ public final class SignatureJwkSetConverterTest {
     return (publicKey instanceof EcdsaPublicKey)
         || (publicKey instanceof Ed25519PublicKey)
         || (publicKey instanceof RsaSsaPkcs1PublicKey)
-        || (publicKey instanceof RsaSsaPssPublicKey);
+        || (publicKey instanceof RsaSsaPssPublicKey)
+        || (publicKey instanceof MlDsaPublicKey);
   }
 
   private static KeysetHandle keysetHandleFromPrivateKey(SignaturePrivateKey privateKey)
@@ -275,6 +317,10 @@ public final class SignatureJwkSetConverterTest {
       }
       return key.getParameters().getSaltLengthBytes() == expectedSaltLength;
     }
+    if (publicKey instanceof MlDsaPublicKey) {
+      MlDsaPublicKey key = (MlDsaPublicKey) publicKey;
+      return key.getParameters().getVariant() == MlDsaParameters.Variant.NO_PREFIX;
+    }
     return false;
   }
 
@@ -295,9 +341,12 @@ public final class SignatureJwkSetConverterTest {
         .isTrue();
 
     // Also verify the signature in the test vector using the imported key
-    PublicKeyVerify verifier =
-        importedHandle.getPrimitive(SignatureConfig2026.get(), PublicKeyVerify.class);
-    verifier.verify(testVector.getSignature(), testVector.getMessage());
+    if (!(importedHandle.getAt(0).getKey() instanceof MlDsaPublicKey)
+        || MlDsaVerifyConscrypt.isSupported()) {
+      PublicKeyVerify verifier =
+          importedHandle.getPrimitive(SignatureConfig2026.get(), PublicKeyVerify.class);
+      verifier.verify(testVector.getSignature(), testVector.getMessage());
+    }
   }
 
   @Theory
@@ -314,15 +363,37 @@ public final class SignatureJwkSetConverterTest {
         () -> SignatureJwkSetConverter.fromPublicKeysetHandle(publicHandle));
   }
 
+  // Includes both compatible (NO_PREFIX) and incompatible (e.g. TINK, NO_PREFIX_WITH_PREHASH_ID)
+  // variants so convertWithIncompatibleTestVectorThrows verifies that incompatible ones throw.
   @DataPoints("signatureTests")
   public static final SignatureTestVector[] signatureTestVectors =
       Stream.of(
-          stream(EcdsaTestUtil.createEcdsaTestVectors()),
-          stream(RsaSsaPssTestUtil.createRsaPssTestVectors()),
-          stream(RsaSsaPkcs1TestUtil.createRsaSsaPkcs1TestVectors()),
-          stream(Ed25519TestUtil.createEd25519TestVectors()))
-      .flatMap(s -> s)
-      .toArray(SignatureTestVector[]::new);
+              stream(EcdsaTestUtil.createEcdsaTestVectors()),
+              stream(RsaSsaPssTestUtil.createRsaPssTestVectors()),
+              stream(RsaSsaPkcs1TestUtil.createRsaSsaPkcs1TestVectors()),
+              stream(Ed25519TestUtil.createEd25519TestVectors()),
+              Stream.of(
+                      MlDsaParameters.create(
+                          MlDsaInstance.ML_DSA_44, MlDsaParameters.Variant.NO_PREFIX),
+                      MlDsaParameters.create(MlDsaInstance.ML_DSA_44, MlDsaParameters.Variant.TINK),
+                      MlDsaParameters.create(
+                          MlDsaInstance.ML_DSA_44,
+                          MlDsaParameters.Variant.NO_PREFIX_WITH_PREHASH_ID),
+                      MlDsaParameters.create(
+                          MlDsaInstance.ML_DSA_65, MlDsaParameters.Variant.NO_PREFIX),
+                      MlDsaParameters.create(MlDsaInstance.ML_DSA_65, MlDsaParameters.Variant.TINK),
+                      MlDsaParameters.create(
+                          MlDsaInstance.ML_DSA_65,
+                          MlDsaParameters.Variant.NO_PREFIX_WITH_PREHASH_ID),
+                      MlDsaParameters.create(
+                          MlDsaInstance.ML_DSA_87, MlDsaParameters.Variant.NO_PREFIX),
+                      MlDsaParameters.create(MlDsaInstance.ML_DSA_87, MlDsaParameters.Variant.TINK),
+                      MlDsaParameters.create(
+                          MlDsaInstance.ML_DSA_87,
+                          MlDsaParameters.Variant.NO_PREFIX_WITH_PREHASH_ID))
+                  .map(MlDsaTestUtil::getMlDsaValidSignatureTestVector))
+          .flatMap(s -> s)
+          .toArray(SignatureTestVector[]::new);
 
   private static final String ES256_JWK_SET =
       "{\"keys\":[{"
@@ -433,6 +504,115 @@ public final class SignatureJwkSetConverterTest {
           + "W-zXzw\","
           + "\"e\":\"AQAB\",\"use\":\"sig\",\"alg\":\"RS256\",\"key_ops\":[\"verify\"]}]}";
 
+  private static final byte[] mlDsa44PublicKey = createMlDsaPublicKeyBytes(1312);
+  private static final byte[] mlDsa65PublicKey = createMlDsaPublicKeyBytes(1952);
+  private static final byte[] mlDsa87PublicKey = createMlDsaPublicKeyBytes(2592);
+
+  // Golden base64url encodings for mlDsa{44,65,87}PublicKey.
+  private static final String ML_DSA_44_PUB =
+      "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-"
+          + "P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9"
+          + "fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-wsbKztLW2t7i5uru8"
+          + "vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7"
+          + "_P3-_wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6"
+          + "Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5"
+          + "ent8fX5_gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp-goaKjpKWmp6ipqqusra6vsLGys7S1tre4"
+          + "ubq7vL2-v8DBwsPExcbHyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3"
+          + "-Pn6-_z9_v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2"
+          + "Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1"
+          + "dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo-QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0"
+          + "tba3uLm6u7y9vr_AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u_w8fLz"
+          + "9PX29_j5-vv8_f7_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEy"
+          + "MzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3Bx"
+          + "cnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-w"
+          + "sbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v"
+          + "8PHy8_T19vf4-fr7_P3-_wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0u"
+          + "LzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xt"
+          + "bm9wcXJzdHV2d3h5ent8fX5_gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp-goaKjpKWmp6ipqqus"
+          + "ra6vsLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ufo6err"
+          + "7O3u7_Dx8vP09fb3-Pn6-_z9_v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHw";
+
+  private static final String ML_DSA_65_PUB =
+      "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-"
+          + "P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9"
+          + "fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-wsbKztLW2t7i5uru8"
+          + "vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7"
+          + "_P3-_wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6"
+          + "Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5"
+          + "ent8fX5_gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp-goaKjpKWmp6ipqqusra6vsLGys7S1tre4"
+          + "ubq7vL2-v8DBwsPExcbHyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3"
+          + "-Pn6-_z9_v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2"
+          + "Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1"
+          + "dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo-QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0"
+          + "tba3uLm6u7y9vr_AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u_w8fLz"
+          + "9PX29_j5-vv8_f7_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEy"
+          + "MzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3Bx"
+          + "cnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-w"
+          + "sbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v"
+          + "8PHy8_T19vf4-fr7_P3-_wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0u"
+          + "LzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xt"
+          + "bm9wcXJzdHV2d3h5ent8fX5_gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp-goaKjpKWmp6ipqqus"
+          + "ra6vsLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ufo6err"
+          + "7O3u7_Dx8vP09fb3-Pn6-_z9_v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkq"
+          + "KywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hp"
+          + "amtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo-QkZKTlJWWl5iZmpucnZ6foKGio6Slpqeo"
+          + "qaqrrK2ur7CxsrO0tba3uLm6u7y9vr_AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn"
+          + "6Onq6-zt7u_w8fLz9PX29_j5-vv8_f7_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUm"
+          + "JygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2Rl"
+          + "ZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOk"
+          + "paanqKmqq6ytrq-wsbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj"
+          + "5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7_P3-_wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEi"
+          + "IyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2Bh"
+          + "YmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5_gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8";
+
+  private static final String ML_DSA_87_PUB =
+      "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-"
+          + "P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9"
+          + "fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-wsbKztLW2t7i5uru8"
+          + "vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7"
+          + "_P3-_wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6"
+          + "Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5"
+          + "ent8fX5_gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp-goaKjpKWmp6ipqqusra6vsLGys7S1tre4"
+          + "ubq7vL2-v8DBwsPExcbHyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3"
+          + "-Pn6-_z9_v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2"
+          + "Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1"
+          + "dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo-QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0"
+          + "tba3uLm6u7y9vr_AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u_w8fLz"
+          + "9PX29_j5-vv8_f7_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEy"
+          + "MzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3Bx"
+          + "cnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-w"
+          + "sbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v"
+          + "8PHy8_T19vf4-fr7_P3-_wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0u"
+          + "LzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xt"
+          + "bm9wcXJzdHV2d3h5ent8fX5_gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp-goaKjpKWmp6ipqqus"
+          + "ra6vsLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ufo6err"
+          + "7O3u7_Dx8vP09fb3-Pn6-_z9_v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkq"
+          + "KywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hp"
+          + "amtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo-QkZKTlJWWl5iZmpucnZ6foKGio6Slpqeo"
+          + "qaqrrK2ur7CxsrO0tba3uLm6u7y9vr_AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn"
+          + "6Onq6-zt7u_w8fLz9PX29_j5-vv8_f7_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUm"
+          + "JygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2Rl"
+          + "ZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOk"
+          + "paanqKmqq6ytrq-wsbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj"
+          + "5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7_P3-_wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEi"
+          + "IyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2Bh"
+          + "YmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5_gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp-g"
+          + "oaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f"
+          + "4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0e"
+          + "HyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xd"
+          + "Xl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo-QkZKTlJWWl5iZmpuc"
+          + "nZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr_AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb"
+          + "3N3e3-Dh4uPk5ebn6Onq6-zt7u_w8fLz9PX29_j5-vv8_f7_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBka"
+          + "GxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZ"
+          + "WltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeY"
+          + "mZqbnJ2en6ChoqOkpaanqKmqq6ytrq-wsbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX"
+          + "2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7_P3-_wABAgMEBQYHCAkKCwwNDg8QERITFBUW"
+          + "FxgZGhscHR4f";
+
+  private static final String ML_DSA_44_JWK_SET = createMlDsaJwkSet("ML-DSA-44", ML_DSA_44_PUB);
+  private static final String ML_DSA_65_JWK_SET = createMlDsaJwkSet("ML-DSA-65", ML_DSA_65_PUB);
+  private static final String ML_DSA_87_JWK_SET = createMlDsaJwkSet("ML-DSA-87", ML_DSA_87_PUB);
+
   private static void assertEqualJwkSets(String jwkSet1, String jwkSet2) throws Exception {
     JsonObject parsedjwkSet1 = JsonParser.parse(jwkSet1).getAsJsonObject();
     JsonObject parsedjwkSet2 = JsonParser.parse(jwkSet2).getAsJsonObject();
@@ -465,6 +645,12 @@ public final class SignatureJwkSetConverterTest {
       new KeysetAndJwkSet(createPs256Keyset(), PS256_JWK_SET),
       new KeysetAndJwkSet(createPs384Keyset(), PS384_JWK_SET),
       new KeysetAndJwkSet(createPs512Keyset(), PS512_JWK_SET),
+      new KeysetAndJwkSet(
+          createMlDsaKeyset(MlDsaInstance.ML_DSA_44, mlDsa44PublicKey), ML_DSA_44_JWK_SET),
+      new KeysetAndJwkSet(
+          createMlDsaKeyset(MlDsaInstance.ML_DSA_65, mlDsa65PublicKey), ML_DSA_65_JWK_SET),
+      new KeysetAndJwkSet(
+          createMlDsaKeyset(MlDsaInstance.ML_DSA_87, mlDsa87PublicKey), ML_DSA_87_JWK_SET),
       new KeysetAndJwkSet(createKeysetWithTwoKeys(), JWK_SET_WITH_TWO_KEYS),
     };
   }
@@ -759,6 +945,35 @@ public final class SignatureJwkSetConverterTest {
         .build();
   }
 
+  private static byte[] createMlDsaPublicKeyBytes(int size) {
+    byte[] publicKey = new byte[size];
+    for (int i = 0; i < size; i++) {
+      publicKey[i] = (byte) i;
+    }
+    return publicKey;
+  }
+
+  private static String createMlDsaJwkSet(String alg, String pub) {
+    return "{\"keys\":[{\"kty\":\"AKP\",\"pub\":\""
+        + pub
+        + "\",\"use\":\"sig\",\"alg\":\""
+        + alg
+        + "\",\"key_ops\":[\"verify\"]}]}";
+  }
+
+  @AccessesPartialKey
+  private static KeysetHandle createMlDsaKeyset(MlDsaInstance instance, byte[] publicKey)
+      throws Exception {
+    MlDsaPublicKey key =
+        MlDsaPublicKey.builder()
+            .setParameters(MlDsaParameters.create(instance, MlDsaParameters.Variant.NO_PREFIX))
+            .setSerializedPublicKey(Bytes.copyFrom(publicKey))
+            .build();
+    return KeysetHandle.newBuilder()
+        .addEntry(KeysetHandle.importKey(key).withFixedId(123).makePrimary())
+        .build();
+  }
+
   private static String makeEs256Jwk(String x, String y) {
     return "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"use\":\"sig\","
         + "\"key_ops\":[\"verify\"],\"x\":\""
@@ -950,5 +1165,196 @@ public final class SignatureJwkSetConverterTest {
                 SignatureJwkSetConverter.toPublicKeysetHandle(
                     "{\"keys\":[{\"alg\":\"EdDSA\",\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"A\"}]}"));
     assertThat(e).hasMessageThat().contains("invalid JWK key entry");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithKid_ignoresKidAndImportsAsRaw() throws Exception {
+    KeysetHandle publicHandle = createMlDsaKeyset(MlDsaInstance.ML_DSA_44, mlDsa44PublicKey);
+    String jwkSet = SignatureJwkSetConverter.fromPublicKeysetHandle(publicHandle);
+    JsonObject jsonKeyset = JsonParser.parse(jwkSet).getAsJsonObject();
+    jsonKeyset.get("keys").getAsJsonArray().get(0).getAsJsonObject().addProperty("kid", "custom");
+
+    KeysetHandle importedHandle =
+        SignatureJwkSetConverter.toPublicKeysetHandle(jsonKeyset.toString());
+
+    assertThat(importedHandle.size()).isEqualTo(1);
+    assertThat(importedHandle.getAt(0).getKey().equalsKey(publicHandle.getAt(0).getKey())).isTrue();
+    MlDsaPublicKey importedKey = (MlDsaPublicKey) importedHandle.getAt(0).getKey();
+    assertThat(importedKey.getParameters().getVariant())
+        .isEqualTo(MlDsaParameters.Variant.NO_PREFIX);
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithoutUseAndKeyOps_success() throws Exception {
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\"" + ML_DSA_44_PUB + "\"}]}";
+
+    KeysetHandle importedHandle = SignatureJwkSetConverter.toPublicKeysetHandle(jwksString);
+    KeysetHandle expectedHandle = createMlDsaKeyset(MlDsaInstance.ML_DSA_44, mlDsa44PublicKey);
+    assertThat(importedHandle.getAt(0).getKey().equalsKey(expectedHandle.getAt(0).getKey()))
+        .isTrue();
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithoutAlg_throwsGeneralSecurityException()
+      throws Exception {
+    String jwksString = "{\"keys\":[{\"kty\":\"AKP\",\"pub\":\"" + ML_DSA_44_PUB + "\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class,
+            () -> SignatureJwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("alg not found");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithUnknownAlg_throwsGeneralSecurityException()
+      throws Exception {
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-99\",\"pub\":\"" + ML_DSA_44_PUB + "\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class,
+            () -> SignatureJwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("Unknown ML-DSA Algorithm: ML-DSA-99");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithoutPub_throwsGeneralSecurityException()
+      throws Exception {
+    String jwksString = "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class,
+            () -> SignatureJwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("pub not found");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithWrongPublicKeySize_throwsGeneralSecurityException()
+      throws Exception {
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-65\",\"pub\":\"" + ML_DSA_44_PUB + "\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class,
+            () -> SignatureJwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("Incorrect public key size for ML-DSA-65");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithInvalidUse_throwsGeneralSecurityException()
+      throws Exception {
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\""
+            + ML_DSA_44_PUB
+            + "\",\"use\":\"enc\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class,
+            () -> SignatureJwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("unexpected use value: enc");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaWithInvalidKeyOps_throwsGeneralSecurityException()
+      throws Exception {
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\""
+            + ML_DSA_44_PUB
+            + "\",\"key_ops\":[\"sign\"]}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class,
+            () -> SignatureJwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("unexpected keyOps value: sign");
+  }
+
+  @Test
+  public void toPublicKeysetHandle_mlDsaPrivateKey_throwsGeneralSecurityException()
+      throws Exception {
+    String jwksString =
+        "{\"keys\":[{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\""
+            + ML_DSA_44_PUB
+            + "\",\"priv\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}]}";
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class,
+            () -> SignatureJwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().contains("importing ML-DSA private keys is not implemented");
+  }
+
+  private static final class InvalidMlDsaPubCase {
+    final String name;
+    final String alg;
+    final String pub;
+    final String expectedError;
+
+    InvalidMlDsaPubCase(String name, String alg, String pub, String expectedError) {
+      this.name = name;
+      this.alg = alg;
+      this.pub = pub;
+      this.expectedError = expectedError;
+    }
+
+    @Override
+    public String toString() {
+      return name;
+    }
+  }
+
+  @DataPoints("invalidMlDsaPubCases")
+  public static InvalidMlDsaPubCase[] invalidMlDsaPubCases() {
+    return new InvalidMlDsaPubCase[] {
+      new InvalidMlDsaPubCase("truncated_base64", "ML-DSA-44", "A", "invalid base64url encoding"),
+      new InvalidMlDsaPubCase(
+          "padding_ml_dsa_44", "ML-DSA-44", ML_DSA_44_PUB + "==", "invalid base64url encoding"),
+      new InvalidMlDsaPubCase(
+          "padding_ml_dsa_65", "ML-DSA-65", ML_DSA_65_PUB + "=", "invalid base64url encoding"),
+      new InvalidMlDsaPubCase(
+          "standard_base64_plus",
+          "ML-DSA-44",
+          ML_DSA_44_PUB.replace('-', '+'),
+          "invalid base64url encoding"),
+      new InvalidMlDsaPubCase(
+          "standard_base64_slash",
+          "ML-DSA-44",
+          ML_DSA_44_PUB.replace('_', '/'),
+          "invalid base64url encoding"),
+      new InvalidMlDsaPubCase(
+          "leading_space", "ML-DSA-44", " " + ML_DSA_44_PUB, "invalid base64url encoding"),
+      new InvalidMlDsaPubCase(
+          "trailing_newline", "ML-DSA-44", ML_DSA_44_PUB + "\n", "invalid base64url encoding"),
+      // ML_DSA_44_PUB ends in 'w' (48 = 0b110000); 'x' (49 = 0b110001) sets a non-zero bit.
+      new InvalidMlDsaPubCase(
+          "non_zero_trailing_bits_ml_dsa_44",
+          "ML-DSA-44",
+          ML_DSA_44_PUB.substring(0, ML_DSA_44_PUB.length() - 1) + "x",
+          "invalid base64url encoding: not canonical"),
+      // ML_DSA_65_PUB ends in '8' (60 = 0b111100); '9' (61 = 0b111101) sets a non-zero bit.
+      new InvalidMlDsaPubCase(
+          "non_zero_trailing_bits_ml_dsa_65",
+          "ML-DSA-65",
+          ML_DSA_65_PUB.substring(0, ML_DSA_65_PUB.length() - 1) + "9",
+          "invalid base64url encoding: not canonical"),
+    };
+  }
+
+  @Theory
+  public void toPublicKeysetHandle_mlDsaWithInvalidPub_throwsGeneralSecurityException(
+      @FromDataPoints("invalidMlDsaPubCases") InvalidMlDsaPubCase testCase) {
+    String jwksString = createMlDsaJwkSet(testCase.alg, testCase.pub);
+
+    GeneralSecurityException e =
+        assertThrows(
+            GeneralSecurityException.class,
+            () -> SignatureJwkSetConverter.toPublicKeysetHandle(jwksString));
+    assertThat(e).hasMessageThat().isEqualTo(testCase.expectedError);
   }
 }
