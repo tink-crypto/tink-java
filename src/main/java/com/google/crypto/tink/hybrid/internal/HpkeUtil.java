@@ -156,6 +156,14 @@ public final class HpkeUtil {
     if (kemId == HpkeParameters.KemId.X_WING) {
       return 1216;
     }
+    // ML-KEM lengths from Table 2 (Section 8.1) of
+    // https://datatracker.ietf.org/doc/html/draft-ietf-hpke-pq-05#section-8.1.
+    if (kemId == HpkeParameters.KemId.ML_KEM_768) {
+      return 1184;
+    }
+    if (kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      return 1568;
+    }
     throw new GeneralSecurityException("Unrecognized HPKE KEM identifier");
   }
 
@@ -181,6 +189,12 @@ public final class HpkeUtil {
     if (kemId == HpkeParameters.KemId.X_WING) {
       return 1120;
     }
+    if (kemId == HpkeParameters.KemId.ML_KEM_768) {
+      return 1088;
+    }
+    if (kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      return 1568;
+    }
     throw new IllegalArgumentException("Unable to determine KEM-encoding length for " + kemId);
   }
 
@@ -201,6 +215,10 @@ public final class HpkeUtil {
     }
     if (kemId == HpkeParameters.KemId.X_WING) {
       return 32;
+    }
+    // ML-KEM private keys are the 64-byte seed (d || z) from FIPS 203.
+    if (kemId == HpkeParameters.KemId.ML_KEM_768 || kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      return 64;
     }
     throw new GeneralSecurityException("Unrecognized HPKE KEM identifier");
   }

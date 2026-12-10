@@ -18,6 +18,7 @@ package com.google.crypto.tink.hybrid.internal;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 
+import com.google.crypto.tink.hybrid.HpkeParameters;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -65,5 +66,22 @@ public final class HpkeUtilTest {
     assertThrows(IllegalArgumentException.class, () -> HpkeUtil.intToByteArray(4, -1));
     assertThrows(
         IllegalArgumentException.class, () -> HpkeUtil.intToByteArray(4, Integer.MIN_VALUE));
+  }
+
+  @Test
+  public void mlKemLengths_matchDraftIetfHpkePq() throws Exception {
+    // Npk
+    assertThat(HpkeUtil.getEncodedPublicKeyLength(HpkeParameters.KemId.ML_KEM_768))
+        .isEqualTo(1184);
+    assertThat(HpkeUtil.getEncodedPublicKeyLength(HpkeParameters.KemId.ML_KEM_1024))
+        .isEqualTo(1568);
+    // Nenc
+    assertThat(HpkeUtil.encodingSizeInBytes(HpkeParameters.KemId.ML_KEM_768)).isEqualTo(1088);
+    assertThat(HpkeUtil.encodingSizeInBytes(HpkeParameters.KemId.ML_KEM_1024)).isEqualTo(1568);
+    // Nsk
+    assertThat(HpkeUtil.getEncodedPrivateKeyLength(HpkeParameters.KemId.ML_KEM_768))
+        .isEqualTo(64);
+    assertThat(HpkeUtil.getEncodedPrivateKeyLength(HpkeParameters.KemId.ML_KEM_1024))
+        .isEqualTo(64);
   }
 }
