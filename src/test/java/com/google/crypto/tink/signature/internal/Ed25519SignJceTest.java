@@ -83,10 +83,10 @@ public final class Ed25519SignJceTest {
   }
 
   @Test
-  public void isSupported_onAndroid_returnsTrueSinceApi37() throws Exception {
+  public void isSupported_onAndroid_returnsTrueSinceApi36() throws Exception {
     Assume.assumeTrue(Util.isAndroid());
 
-    if(Util.getAndroidApiLevel() >= 37) {
+    if (Util.getAndroidApiLevel() >= 36) {
       assertThat(Ed25519SignJce.isSupported()).isTrue();
     } else {
       assertThat(Ed25519SignJce.isSupported()).isFalse();

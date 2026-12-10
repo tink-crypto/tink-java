@@ -37,9 +37,9 @@ import org.junit.runners.JUnit4;
 @RunWith(JUnit4.class)
 public final class Ed25519JceWithoutConscryptTest {
 
-  // Android API 37 and newer support Ed25519. Older Android versions do not.
+  // Android API 36 (36.1 / 26Q1) and newer support Ed25519. Older Android versions do not.
   boolean isNewerAndroid() {
-    return Util.isAndroid() && Util.getAndroidApiLevel() >= 37;
+    return Util.isAndroid() && Util.getAndroidApiLevel() >= 36;
   }
 
   // Test case from https://www.rfc-editor.org/rfc/rfc8032#page-24

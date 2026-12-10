@@ -104,8 +104,8 @@ public class SignatureConfig2026Test {
       return CompositeMlDsaVerifyConscrypt.isSupported();
     }
     Integer apiLevel = Util.getAndroidApiLevel();
-    if (apiLevel != null && apiLevel >= 37) {
-      // On Android API 37 and above, all signature algorithms should be supported.
+    if (apiLevel != null && apiLevel >= 36) {
+      // On Android API 36 (36.1 / 26Q1) and above, all signature algorithms should be supported.
       return true;
     }
     if ((key instanceof MlDsaPrivateKey) || (key instanceof SlhDsaPrivateKey)) {

@@ -34,6 +34,7 @@ import com.google.crypto.tink.hybrid.subtle.EciesEncrypt;
 import com.google.crypto.tink.hybrid.subtle.HpkeDecrypt;
 import com.google.crypto.tink.hybrid.subtle.HpkeEncrypt;
 import com.google.crypto.tink.internal.ConscryptUtil;
+import com.google.crypto.tink.internal.Util;
 import com.google.crypto.tink.subtle.EciesAeadHkdfHybridDecrypt;
 import com.google.crypto.tink.subtle.EciesAeadHkdfHybridEncrypt;
 import com.google.crypto.tink.testing.TestUtil;
@@ -75,6 +76,23 @@ public final class FipsTest {
   }
 
   private static boolean conscryptSupportsXWing() {
+    if (Util.isAndroid()) {
+      Integer apiLevel = Util.getAndroidApiLevel();
+      if (apiLevel == null || apiLevel < 37) {
+        try {
+          int extVersion =
+              (Integer)
+                  Class.forName("android.os.ext.SdkExtensions")
+                      .getMethod("getExtensionVersion", int.class)
+                      .invoke(null, /* Build.VERSION_CODES.S= */ 31);
+          if (extVersion < 22) {
+            return false;
+          }
+        } catch (ReflectiveOperationException e) {
+          return false;
+        }
+      }
+    }
     Provider provider = ConscryptUtil.providerOrNull();
     if (provider == null) {
       return false;

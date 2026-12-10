@@ -234,12 +234,12 @@ public final class SlhDsaSignConscryptTest {
   }
 
   @Test
-  public void isSupported_onAndroid_returnsTrueSinceApi37() throws Exception {
+  public void isSupported_onAndroid_returnsTrueSinceApi36() throws Exception {
     Assume.assumeTrue(Util.isAndroid());
 
     assertThat(ConscryptUtil.providerOrNull()).isNotNull();
 
-    if (Util.getAndroidApiLevel() >= 37) {
+    if (Util.getAndroidApiLevel() >= 36) {
       assertThat(SlhDsaSignConscrypt.isSupported()).isTrue();
       assertThat(SlhDsaVerifyConscrypt.isSupported()).isTrue();
     } else {
@@ -248,8 +248,8 @@ public final class SlhDsaSignConscryptTest {
     }
   }
 
-@Test
-  public void createWithProvider_works() throws Exception {
+  @Test
+    public void createWithProvider_works() throws Exception {
     Assume.assumeTrue(SlhDsaVerifyConscrypt.isSupported());
 
     Provider provider = ConscryptUtil.providerOrNull();

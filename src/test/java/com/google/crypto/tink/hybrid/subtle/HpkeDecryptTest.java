@@ -32,6 +32,7 @@ import com.google.crypto.tink.hybrid.HpkePublicKey;
 import com.google.crypto.tink.hybrid.internal.testing.HpkeTestUtil;
 import com.google.crypto.tink.hybrid.internal.testing.HybridTestVector;
 import com.google.crypto.tink.internal.ConscryptUtil;
+import com.google.crypto.tink.internal.Util;
 import com.google.crypto.tink.subtle.Hex;
 import com.google.crypto.tink.subtle.Random;
 import com.google.crypto.tink.subtle.X25519;
@@ -314,6 +315,24 @@ public final class HpkeDecryptTest {
   private static boolean isXwingHpkeSupported() {
     if (!AlgorithmFipsCompatibility.ALGORITHM_NOT_FIPS.isCompatible()) {
       return false;
+    }
+
+    if (Util.isAndroid()) {
+      Integer apiLevel = Util.getAndroidApiLevel();
+      if (apiLevel == null || apiLevel < 37) {
+        try {
+          int extVersion =
+              (Integer)
+                  Class.forName("android.os.ext.SdkExtensions")
+                      .getMethod("getExtensionVersion", int.class)
+                      .invoke(null, /* Build.VERSION_CODES.S= */ 31);
+          if (extVersion < 22) {
+            return false;
+          }
+        } catch (ReflectiveOperationException e) {
+          return false;
+        }
+      }
     }
 
     Provider provider = ConscryptUtil.providerOrNull();
