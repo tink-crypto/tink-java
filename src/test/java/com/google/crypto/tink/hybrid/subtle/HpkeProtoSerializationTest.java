@@ -30,6 +30,7 @@ import com.google.crypto.tink.ProtoParametersSerialization;
 import com.google.crypto.tink.hybrid.HpkeParameters;
 import com.google.crypto.tink.hybrid.HpkePrivateKey;
 import com.google.crypto.tink.hybrid.HpkePublicKey;
+import com.google.crypto.tink.hybrid.internal.testing.HpkeTestUtil;
 import com.google.crypto.tink.proto.HpkeAead;
 import com.google.crypto.tink.proto.HpkeKdf;
 import com.google.crypto.tink.proto.HpkeKem;
@@ -42,7 +43,9 @@ import com.google.crypto.tink.util.Bytes;
 import com.google.crypto.tink.util.SecretBytes;
 import com.google.protobuf.ByteString;
 import java.security.GeneralSecurityException;
+import java.util.Arrays;
 import javax.annotation.Nullable;
+import org.junit.Assume;
 import org.junit.Test;
 import org.junit.experimental.theories.DataPoints;
 import org.junit.experimental.theories.FromDataPoints;
@@ -157,6 +160,23 @@ public final class HpkeProtoSerializationTest {
             HpkeParameters.Variant.CRUNCHY, OutputPrefixType.CRUNCHY, /* idRequirement= */ 456),
       };
 
+  @DataPoints("mlKemKems")
+  public static final KemTuple[] mlKemKems =
+      new KemTuple[] {
+        new KemTuple(
+            HpkeParameters.KemId.ML_KEM_768,
+            HpkeKem.ML_KEM768,
+            /* publicKey= */ HpkeTestUtil.getMlKem768PublicKeyAsBytes().toByteArray(),
+            /* privateKey= */ HpkeTestUtil.getMlKemPrivateKeyAsBytes()
+                .toByteArray(InsecureSecretKeyAccess.get())),
+        new KemTuple(
+            HpkeParameters.KemId.ML_KEM_1024,
+            HpkeKem.ML_KEM1024,
+            /* publicKey= */ HpkeTestUtil.getMlKem1024PublicKeyAsBytes().toByteArray(),
+            /* privateKey= */ HpkeTestUtil.getMlKemPrivateKeyAsBytes()
+                .toByteArray(InsecureSecretKeyAccess.get())),
+      };
+
   @DataPoints("kems")
   public static final KemTuple[] KEMS =
       new KemTuple[] {
@@ -195,6 +215,8 @@ public final class HpkeProtoSerializationTest {
             HpkeKem.X_WING,
             /* publicKey= */ Hex.decode(XWING_PUBLIC_KEY_HEX),
             /* privateKey= */ Hex.decode(XWING_PRIVATE_KEY_HEX)),
+        mlKemKems[0],
+        mlKemKems[1],
       };
 
   @DataPoints("kdfs")
@@ -244,7 +266,7 @@ public final class HpkeProtoSerializationTest {
       @FromDataPoints("kdfs") KdfTuple kdfTuple,
       @FromDataPoints("aeads") AeadTuple aeadTuple)
       throws Exception {
-    if (kemTuple.kemId == HpkeParameters.KemId.X_WING
+    if (onlySupportsHkdfSha256(kemTuple.kemId)
         && kdfTuple.kdfId != HpkeParameters.KdfId.HKDF_SHA256) {
       return;
     }
@@ -281,7 +303,7 @@ public final class HpkeProtoSerializationTest {
       @FromDataPoints("kdfs") KdfTuple kdfTuple,
       @FromDataPoints("aeads") AeadTuple aeadTuple)
       throws Exception {
-    if (kemTuple.kemId == HpkeParameters.KemId.X_WING
+    if (onlySupportsHkdfSha256(kemTuple.kemId)
         && kdfTuple.kdfId != HpkeParameters.KdfId.HKDF_SHA256) {
       return;
     }
@@ -324,7 +346,7 @@ public final class HpkeProtoSerializationTest {
       @FromDataPoints("kdfs") KdfTuple kdfTuple,
       @FromDataPoints("aeads") AeadTuple aeadTuple)
       throws Exception {
-    if (kemTuple.kemId == HpkeParameters.KemId.X_WING
+    if (onlySupportsHkdfSha256(kemTuple.kemId)
         && kdfTuple.kdfId != HpkeParameters.KdfId.HKDF_SHA256) {
       return;
     }
@@ -362,7 +384,10 @@ public final class HpkeProtoSerializationTest {
       @FromDataPoints("kdfs") KdfTuple kdfTuple,
       @FromDataPoints("aeads") AeadTuple aeadTuple)
       throws Exception {
-    if (kemTuple.kemId == HpkeParameters.KemId.X_WING
+    Assume.assumeTrue(
+        kemTuple.kemId != HpkeParameters.KemId.ML_KEM_768
+            && kemTuple.kemId != HpkeParameters.KemId.ML_KEM_1024);
+    if (onlySupportsHkdfSha256(kemTuple.kemId)
         && kdfTuple.kdfId != HpkeParameters.KdfId.HKDF_SHA256) {
       return;
     }
@@ -407,7 +432,7 @@ public final class HpkeProtoSerializationTest {
       // skip test, it's too slow in Tsan.
       return;
     }
-    if (kemTuple.kemId == HpkeParameters.KemId.X_WING
+    if (onlySupportsHkdfSha256(kemTuple.kemId)
         && kdfTuple.kdfId != HpkeParameters.KdfId.HKDF_SHA256) {
       return;
     }
@@ -461,7 +486,7 @@ public final class HpkeProtoSerializationTest {
       // skip test, it's too slow in Tsan.
       return;
     }
-    if (kemTuple.kemId == HpkeParameters.KemId.X_WING
+    if (onlySupportsHkdfSha256(kemTuple.kemId)
         && kdfTuple.kdfId != HpkeParameters.KdfId.HKDF_SHA256) {
       return;
     }
@@ -509,7 +534,10 @@ public final class HpkeProtoSerializationTest {
       // skip test, it's too slow in Tsan.
       return;
     }
-    if (kemTuple.kemId == HpkeParameters.KemId.X_WING
+    Assume.assumeTrue(
+        kemTuple.kemId != HpkeParameters.KemId.ML_KEM_768
+            && kemTuple.kemId != HpkeParameters.KemId.ML_KEM_1024);
+    if (onlySupportsHkdfSha256(kemTuple.kemId)
         && kdfTuple.kdfId != HpkeParameters.KdfId.HKDF_SHA256) {
       return;
     }
@@ -850,5 +878,167 @@ public final class HpkeProtoSerializationTest {
     assertThrows(
         GeneralSecurityException.class,
         () -> HpkeProtoSerialization.parsePrivateKey(serialization, InsecureSecretKeyAccess.get()));
+  }
+
+  @Theory
+  public void parseParameters_mlKemWithUnsupportedKdf_throws(
+      @FromDataPoints("mlKemKems") KemTuple kemTuple) throws Exception {
+    HpkeParams protoParams =
+        createHpkeProtoParams(kemTuple.kemProto, HpkeKdf.HKDF_SHA384, HpkeAead.AES_128_GCM);
+    HpkeKeyFormat format = HpkeKeyFormat.newBuilder().setParams(protoParams).build();
+
+    ProtoParametersSerialization serialization =
+        ProtoParametersSerialization.create(
+            "type.googleapis.com/google.crypto.tink.HpkePrivateKey",
+            OutputPrefixType.RAW,
+            format.toByteString());
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkeProtoSerialization.parseParameters(serialization));
+  }
+
+  @Theory
+  public void parsePublicKey_mlKemWithUnsupportedKdf_throws(
+      @FromDataPoints("mlKemKems") KemTuple kemTuple) throws Exception {
+    HpkeParams protoParams =
+        createHpkeProtoParams(kemTuple.kemProto, HpkeKdf.HKDF_SHA384, HpkeAead.AES_128_GCM);
+    com.google.crypto.tink.proto.HpkePublicKey protoPublicKey =
+        createHpkeProtoPublicKey(/* version= */ 0, protoParams, kemTuple.publicKey);
+
+    ProtoKeySerialization serialization =
+        ProtoKeySerialization.create(
+            "type.googleapis.com/google.crypto.tink.HpkePublicKey",
+            protoPublicKey.toByteString(),
+            KeyMaterialType.ASYMMETRIC_PUBLIC,
+            OutputPrefixType.RAW,
+            /* idRequirement= */ null);
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkeProtoSerialization.parsePublicKey(serialization, /* access= */ null));
+  }
+
+  @Theory
+  public void parsePrivateKey_mlKemWithUnsupportedKdf_throws(
+      @FromDataPoints("mlKemKems") KemTuple kemTuple) throws Exception {
+    HpkeParams protoParams =
+        createHpkeProtoParams(kemTuple.kemProto, HpkeKdf.HKDF_SHA384, HpkeAead.AES_128_GCM);
+    com.google.crypto.tink.proto.HpkePublicKey protoPublicKey =
+        createHpkeProtoPublicKey(/* version= */ 0, protoParams, kemTuple.publicKey);
+    com.google.crypto.tink.proto.HpkePrivateKey protoPrivateKey =
+        createHpkeProtoPrivateKey(/* version= */ 0, protoPublicKey, kemTuple.privateKey);
+
+    ProtoKeySerialization serialization =
+        ProtoKeySerialization.create(
+            "type.googleapis.com/google.crypto.tink.HpkePrivateKey",
+            protoPrivateKey.toByteString(),
+            KeyMaterialType.ASYMMETRIC_PRIVATE,
+            OutputPrefixType.RAW,
+            /* idRequirement= */ null);
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkeProtoSerialization.parsePrivateKey(serialization, InsecureSecretKeyAccess.get()));
+  }
+
+  @Theory
+  public void parsePublicKey_mlKemWithExtraLeadingZero_throws(
+      @FromDataPoints("mlKemKems") KemTuple kemTuple) throws Exception {
+    HpkeParams protoParams =
+        createHpkeProtoParams(kemTuple.kemProto, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM);
+    byte[] paddedPublicKey =
+        com.google.crypto.tink.subtle.Bytes.concat(new byte[] {0}, kemTuple.publicKey);
+    com.google.crypto.tink.proto.HpkePublicKey protoPublicKey =
+        createHpkeProtoPublicKey(/* version= */ 0, protoParams, paddedPublicKey);
+
+    ProtoKeySerialization serialization =
+        ProtoKeySerialization.create(
+            "type.googleapis.com/google.crypto.tink.HpkePublicKey",
+            protoPublicKey.toByteString(),
+            KeyMaterialType.ASYMMETRIC_PUBLIC,
+            OutputPrefixType.RAW,
+            /* idRequirement= */ null);
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkeProtoSerialization.parsePublicKey(serialization, /* access= */ null));
+  }
+
+  @Theory
+  public void parsePublicKey_mlKemTruncated_throws(@FromDataPoints("mlKemKems") KemTuple kemTuple)
+      throws Exception {
+    HpkeParams protoParams =
+        createHpkeProtoParams(kemTuple.kemProto, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM);
+    byte[] truncatedPublicKey = Arrays.copyOf(kemTuple.publicKey, kemTuple.publicKey.length - 1);
+    com.google.crypto.tink.proto.HpkePublicKey protoPublicKey =
+        createHpkeProtoPublicKey(/* version= */ 0, protoParams, truncatedPublicKey);
+
+    ProtoKeySerialization serialization =
+        ProtoKeySerialization.create(
+            "type.googleapis.com/google.crypto.tink.HpkePublicKey",
+            protoPublicKey.toByteString(),
+            KeyMaterialType.ASYMMETRIC_PUBLIC,
+            OutputPrefixType.RAW,
+            /* idRequirement= */ null);
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkeProtoSerialization.parsePublicKey(serialization, /* access= */ null));
+  }
+
+  @Theory
+  public void parsePrivateKey_mlKemWithExtraLeadingZero_throws(
+      @FromDataPoints("mlKemKems") KemTuple kemTuple) throws Exception {
+    HpkeParams protoParams =
+        createHpkeProtoParams(kemTuple.kemProto, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM);
+    com.google.crypto.tink.proto.HpkePublicKey protoPublicKey =
+        createHpkeProtoPublicKey(/* version= */ 0, protoParams, kemTuple.publicKey);
+    byte[] paddedPrivateKey =
+        com.google.crypto.tink.subtle.Bytes.concat(new byte[] {0}, kemTuple.privateKey);
+    com.google.crypto.tink.proto.HpkePrivateKey protoPrivateKey =
+        createHpkeProtoPrivateKey(/* version= */ 0, protoPublicKey, paddedPrivateKey);
+
+    ProtoKeySerialization serialization =
+        ProtoKeySerialization.create(
+            "type.googleapis.com/google.crypto.tink.HpkePrivateKey",
+            protoPrivateKey.toByteString(),
+            KeyMaterialType.ASYMMETRIC_PRIVATE,
+            OutputPrefixType.RAW,
+            /* idRequirement= */ null);
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkeProtoSerialization.parsePrivateKey(serialization, InsecureSecretKeyAccess.get()));
+  }
+
+  @Theory
+  public void parsePrivateKey_mlKemTruncated_throws(@FromDataPoints("mlKemKems") KemTuple kemTuple)
+      throws Exception {
+    HpkeParams protoParams =
+        createHpkeProtoParams(kemTuple.kemProto, HpkeKdf.HKDF_SHA256, HpkeAead.AES_128_GCM);
+    com.google.crypto.tink.proto.HpkePublicKey protoPublicKey =
+        createHpkeProtoPublicKey(/* version= */ 0, protoParams, kemTuple.publicKey);
+    byte[] truncatedPrivateKey = Arrays.copyOf(kemTuple.privateKey, kemTuple.privateKey.length - 1);
+    com.google.crypto.tink.proto.HpkePrivateKey protoPrivateKey =
+        createHpkeProtoPrivateKey(/* version= */ 0, protoPublicKey, truncatedPrivateKey);
+
+    ProtoKeySerialization serialization =
+        ProtoKeySerialization.create(
+            "type.googleapis.com/google.crypto.tink.HpkePrivateKey",
+            protoPrivateKey.toByteString(),
+            KeyMaterialType.ASYMMETRIC_PRIVATE,
+            OutputPrefixType.RAW,
+            /* idRequirement= */ null);
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkeProtoSerialization.parsePrivateKey(serialization, InsecureSecretKeyAccess.get()));
+  }
+
+  private static boolean onlySupportsHkdfSha256(HpkeParameters.KemId kemId) {
+    return kemId == HpkeParameters.KemId.X_WING
+        || kemId == HpkeParameters.KemId.ML_KEM_768
+        || kemId == HpkeParameters.KemId.ML_KEM_1024;
   }
 }

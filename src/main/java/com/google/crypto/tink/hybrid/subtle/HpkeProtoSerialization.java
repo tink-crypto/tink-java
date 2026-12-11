@@ -94,6 +94,8 @@ public final class HpkeProtoSerialization {
           .add(HpkeKem.DHKEM_P521_HKDF_SHA512, HpkeParameters.KemId.DHKEM_P521_HKDF_SHA512)
           .add(HpkeKem.DHKEM_X25519_HKDF_SHA256, HpkeParameters.KemId.DHKEM_X25519_HKDF_SHA256)
           .add(HpkeKem.X_WING, HpkeParameters.KemId.X_WING)
+          .add(HpkeKem.ML_KEM768, HpkeParameters.KemId.ML_KEM_768)
+          .add(HpkeKem.ML_KEM1024, HpkeParameters.KemId.ML_KEM_1024)
           .build();
 
   private static final EnumTypeProtoConverter<HpkeKdf, HpkeParameters.KdfId> KDF_TYPE_CONVERTER =
@@ -231,6 +233,9 @@ public final class HpkeProtoSerialization {
 
   private static Bytes encodePublicKeyBytes(HpkeParameters.KemId kemId, byte[] publicKeyBytes)
       throws GeneralSecurityException {
+    if (kemId == HpkeParameters.KemId.ML_KEM_768 || kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      return Bytes.copyFrom(publicKeyBytes);
+    }
     BigInteger n = BigIntegerEncoding.fromUnsignedBigEndianBytes(publicKeyBytes);
     byte[] encodedPublicKeyBytes =
         BigIntegerEncoding.toBigEndianBytesOfFixedLength(
@@ -276,11 +281,15 @@ public final class HpkeProtoSerialization {
   private static SecretBytes encodePrivateKeyBytes(
       HpkeParameters.KemId kemId, byte[] privateKeyBytes, @Nullable SecretKeyAccess access)
       throws GeneralSecurityException {
+    SecretKeyAccess validAccess = SecretKeyAccess.requireAccess(access);
+    if (kemId == HpkeParameters.KemId.ML_KEM_768 || kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      return SecretBytes.copyFrom(privateKeyBytes, validAccess);
+    }
     BigInteger n = BigIntegerEncoding.fromUnsignedBigEndianBytes(privateKeyBytes);
     byte[] encodedPrivateKeyBytes =
         BigIntegerEncoding.toBigEndianBytesOfFixedLength(
             n, HpkeUtil.getEncodedPrivateKeyLength(kemId));
-    return SecretBytes.copyFrom(encodedPrivateKeyBytes, SecretKeyAccess.requireAccess(access));
+    return SecretBytes.copyFrom(encodedPrivateKeyBytes, validAccess);
   }
 
   @SuppressWarnings("UnusedException") // Prevents leaking key material
