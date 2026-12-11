@@ -17,6 +17,7 @@
 package com.google.crypto.tink.internal;
 
 import android.os.Build;
+import android.os.ext.SdkExtensions;
 import javax.annotation.Nullable;
 
 /**
@@ -33,5 +34,23 @@ final class BuildDispatchedCode {
   @Nullable
   public static Integer getApiLevel() {
     return Build.VERSION.SDK_INT;
+  }
+
+  /** Returns the Android SDK extension version for {@code extension}, or null if in Java. */
+  @Nullable
+  public static Integer getSdkExtensionVersion(int extension) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+      return 0;
+    }
+    return SdkExtensionChecker.getExtensionVersion(extension);
+  }
+
+  // Isolates SdkExtensions (API 30+) in a nested class so lazy class verification prevents
+  // verification failures on older Android versions when guarded by SDK_INT < VERSION_CODES.R.
+  private static final class SdkExtensionChecker {
+    @SuppressWarnings("NewApi")
+    static int getExtensionVersion(int extension) {
+      return SdkExtensions.getExtensionVersion(extension);
+    }
   }
 }

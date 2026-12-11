@@ -31,6 +31,7 @@ import com.google.crypto.tink.util.SecretBytes;
 import java.io.InputStream;
 import java.security.GeneralSecurityException;
 import java.util.stream.IntStream;
+import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -38,6 +39,8 @@ import org.junit.runners.JUnit4;
 /** Tests for Tink internal Util class. */
 @RunWith(JUnit4.class)
 public final class UtilTest {
+  private static final int ANDROID_R_API_LEVEL = 30;
+  private static final int ANDROID_S_SDK_EXTENSION = 31;
 
   @Test
   public void randKeyId_repeatedCallsShouldOutputDifferentValues() {
@@ -94,6 +97,36 @@ public final class UtilTest {
     } catch (ReflectiveOperationException e) {
       assertThat(Util.getAndroidApiLevel()).isEqualTo(null);
     }
+  }
+
+  @Test
+  public void getAndroidSdkExtensionVersion_notOnAndroid_returnsNull() throws Exception {
+    Assume.assumeFalse(Util.isAndroid());
+
+    assertThat(Util.getAndroidSdkExtensionVersion(ANDROID_S_SDK_EXTENSION)).isNull();
+  }
+
+  @Test
+  public void getAndroidSdkExtensionVersion_belowAndroidR_returnsZero() throws Exception {
+    Integer apiLevel = Util.getAndroidApiLevel();
+    Assume.assumeTrue(apiLevel != null && apiLevel < ANDROID_R_API_LEVEL);
+
+    assertThat(Util.getAndroidSdkExtensionVersion(ANDROID_S_SDK_EXTENSION)).isEqualTo(0);
+  }
+
+  @Test
+  public void getAndroidSdkExtensionVersion_androidROrHigher_matchesSdkExtensions()
+      throws Exception {
+    Integer apiLevel = Util.getAndroidApiLevel();
+    Assume.assumeTrue(apiLevel != null && apiLevel >= ANDROID_R_API_LEVEL);
+
+    int expectedVersion =
+        (Integer)
+            Class.forName("android.os.ext.SdkExtensions")
+                .getMethod("getExtensionVersion", int.class)
+                .invoke(null, ANDROID_S_SDK_EXTENSION);
+    assertThat(Util.getAndroidSdkExtensionVersion(ANDROID_S_SDK_EXTENSION))
+        .isEqualTo(expectedVersion);
   }
 
   @Test

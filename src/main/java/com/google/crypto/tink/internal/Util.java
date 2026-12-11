@@ -118,6 +118,18 @@ public final class Util {
     return BuildDispatchedCode.getApiLevel();
   }
 
+  /**
+   * Returns the Android SDK extension version for {@code extension} (e.g., {@code
+   * Build.VERSION_CODES.S}) as integer or null if we do not run on Android.
+   */
+  @Nullable
+  public static Integer getAndroidSdkExtensionVersion(int extension) {
+    if (!isAndroid()) {
+      return null;
+    }
+    return BuildDispatchedCode.getSdkExtensionVersion(extension);
+  }
+
   /** Returns true if the first argument is a prefix of the second argument. Not constant time. */
   public static boolean isPrefix(byte[] prefix, byte[] complete) {
     if (complete.length < prefix.length) {

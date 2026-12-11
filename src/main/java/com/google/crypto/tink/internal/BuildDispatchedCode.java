@@ -33,4 +33,10 @@ final class BuildDispatchedCode {
   public static Integer getApiLevel() {
     return null;
   }
+
+  /** Returns the Android SDK extension version for {@code extension}, or null if in Java. */
+  @Nullable
+  public static Integer getSdkExtensionVersion(int extension) {
+    return null;
+  }
 }
