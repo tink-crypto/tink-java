@@ -19,6 +19,16 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 
 import com.google.crypto.tink.hybrid.HpkeParameters;
+import java.security.GeneralSecurityException;
+import java.security.Key;
+import java.security.KeyFactory;
+import java.security.KeyFactorySpi;
+import java.security.PrivateKey;
+import java.security.Provider;
+import java.security.PublicKey;
+import java.security.Security;
+import java.security.spec.EncodedKeySpec;
+import java.security.spec.KeySpec;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -83,5 +93,123 @@ public final class HpkeUtilTest {
         .isEqualTo(64);
     assertThat(HpkeUtil.getEncodedPrivateKeyLength(HpkeParameters.KemId.ML_KEM_1024))
         .isEqualTo(64);
+  }
+
+  @Test
+  public void getMlKemHpkeSuiteName_works() throws Exception {
+    assertThat(
+            HpkeUtil.getMlKemHpkeSuiteName(
+                HpkeParameters.KemId.ML_KEM_768,
+                HpkeParameters.KdfId.HKDF_SHA256,
+                HpkeParameters.AeadId.AES_128_GCM))
+        .isEqualTo("MLKEM_768/HKDF_SHA256/AES_128_GCM");
+    assertThat(
+            HpkeUtil.getMlKemHpkeSuiteName(
+                HpkeParameters.KemId.ML_KEM_768,
+                HpkeParameters.KdfId.HKDF_SHA256,
+                HpkeParameters.AeadId.AES_256_GCM))
+        .isEqualTo("MLKEM_768/HKDF_SHA256/AES_256_GCM");
+    assertThat(
+            HpkeUtil.getMlKemHpkeSuiteName(
+                HpkeParameters.KemId.ML_KEM_1024,
+                HpkeParameters.KdfId.HKDF_SHA256,
+                HpkeParameters.AeadId.CHACHA20_POLY1305))
+        .isEqualTo("MLKEM_1024/HKDF_SHA256/CHACHA20POLY1305");
+  }
+
+  @Test
+  public void getMlKemHpkeSuiteName_notMlKemOrNotHkdfSha256_throws() throws Exception {
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            HpkeUtil.getMlKemHpkeSuiteName(
+                HpkeParameters.KemId.X_WING,
+                HpkeParameters.KdfId.HKDF_SHA256,
+                HpkeParameters.AeadId.AES_128_GCM));
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            HpkeUtil.getMlKemHpkeSuiteName(
+                HpkeParameters.KemId.ML_KEM_768,
+                HpkeParameters.KdfId.HKDF_SHA384,
+                HpkeParameters.AeadId.AES_128_GCM));
+  }
+
+  private static final class StubKeyFactorySpi extends KeyFactorySpi {
+    @Override
+    protected PublicKey engineGeneratePublic(KeySpec keySpec) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    protected PrivateKey engineGeneratePrivate(KeySpec keySpec) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    protected <T extends KeySpec> T engineGetKeySpec(Key key, Class<T> keySpec) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    protected Key engineTranslateKey(Key key) {
+      throw new UnsupportedOperationException();
+    }
+  }
+
+  private static final class TestMlKemProvider extends Provider {
+    // Provider(String, double, String) is required for Java 8 and pre-API-31 Android.
+    @SuppressWarnings({"deprecation", "UnnecessaryJavacSuppressWarnings"})
+    TestMlKemProvider() {
+      super("TestMlKem", 1.0, "Test provider");
+      registerKeyFactory("ML-KEM-768");
+      registerKeyFactory("ML-KEM-1024");
+    }
+
+    private void registerKeyFactory(String algorithm) {
+      putService(
+          new Provider.Service(
+              this,
+              "KeyFactory",
+              algorithm,
+              StubKeyFactorySpi.class.getName(),
+              /* aliases= */ null,
+              /* attributes= */ null) {
+            @Override
+            public Object newInstance(Object constructorParameter) {
+              return new StubKeyFactorySpi();
+            }
+          });
+    }
+  }
+
+  @Test
+  public void getMlKemKeyFactory_works() throws Exception {
+    Provider provider = new TestMlKemProvider();
+
+    KeyFactory mlKem768 = HpkeUtil.getMlKemKeyFactory(HpkeParameters.KemId.ML_KEM_768, provider);
+    KeyFactory mlKem1024 = HpkeUtil.getMlKemKeyFactory(HpkeParameters.KemId.ML_KEM_1024, provider);
+
+    assertThat(mlKem768.getAlgorithm()).isEqualTo("ML-KEM-768");
+    assertThat(mlKem768.getProvider()).isSameInstanceAs(provider);
+    assertThat(mlKem1024.getAlgorithm()).isEqualTo("ML-KEM-1024");
+    assertThat(mlKem1024.getProvider()).isSameInstanceAs(provider);
+  }
+
+  @Test
+  public void getMlKemKeyFactory_notMlKem_throws() throws Exception {
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> HpkeUtil.getMlKemKeyFactory(HpkeParameters.KemId.X_WING, Security.getProviders()[0]));
+  }
+
+  @Test
+  public void rawKeySpec_hasRawFormatAndEncoding() throws Exception {
+    byte[] encodedKey = new byte[] {1, 2, 3};
+
+    EncodedKeySpec keySpec = HpkeUtil.rawKeySpec(encodedKey);
+
+    assertThat(keySpec.getFormat()).isEqualTo("raw");
+    assertThat(keySpec.getEncoded()).isEqualTo(encodedKey);
   }
 }

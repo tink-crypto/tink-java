@@ -22,6 +22,9 @@ import com.google.crypto.tink.hybrid.HpkeParameters;
 import com.google.crypto.tink.subtle.Bytes;
 import com.google.crypto.tink.subtle.EllipticCurves;
 import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.Provider;
+import java.security.spec.EncodedKeySpec;
 
 /** Collection of helper functions for HPKE. */
 public final class HpkeUtil {
@@ -221,6 +224,62 @@ public final class HpkeUtil {
       return 64;
     }
     throw new GeneralSecurityException("Unrecognized HPKE KEM identifier");
+  }
+
+  /** Returns the {@link KeyFactory} of {@code provider} for the ML-KEM {@code kemId}. */
+  public static KeyFactory getMlKemKeyFactory(HpkeParameters.KemId kemId, Provider provider)
+      throws GeneralSecurityException {
+    if (kemId == HpkeParameters.KemId.ML_KEM_768) {
+      return KeyFactory.getInstance("ML-KEM-768", provider);
+    }
+    if (kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      return KeyFactory.getInstance("ML-KEM-1024", provider);
+    }
+    throw new GeneralSecurityException("Not an ML-KEM KEM: " + kemId);
+  }
+
+  /**
+   * Returns the name of the HPKE suite with the ML-KEM {@code kemId}, as used by Conscrypt and the
+   * Android HPKE API, for example "MLKEM_768/HKDF_SHA256/AES_128_GCM".
+   */
+  public static String getMlKemHpkeSuiteName(
+      HpkeParameters.KemId kemId, HpkeParameters.KdfId kdfId, HpkeParameters.AeadId aeadId)
+      throws GeneralSecurityException {
+    String kemName;
+    if (kemId == HpkeParameters.KemId.ML_KEM_768) {
+      kemName = "MLKEM_768";
+    } else if (kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      kemName = "MLKEM_1024";
+    } else {
+      throw new GeneralSecurityException("Not an ML-KEM KEM: " + kemId);
+    }
+    if (kdfId != HpkeParameters.KdfId.HKDF_SHA256) {
+      throw new GeneralSecurityException("Unsupported KDF for ML-KEM: " + kdfId);
+    }
+    String aeadName;
+    if (aeadId == HpkeParameters.AeadId.AES_128_GCM) {
+      aeadName = "AES_128_GCM";
+    } else if (aeadId == HpkeParameters.AeadId.AES_256_GCM) {
+      aeadName = "AES_256_GCM";
+    } else if (aeadId == HpkeParameters.AeadId.CHACHA20_POLY1305) {
+      aeadName = "CHACHA20POLY1305";
+    } else {
+      throw new GeneralSecurityException("Unknown AEAD ID: " + aeadId);
+    }
+    return kemName + "/HKDF_SHA256/" + aeadName;
+  }
+
+  /**
+   * Returns an {@link EncodedKeySpec} with format "raw", which Conscrypt accepts for the raw
+   * encodings of ML-KEM keys.
+   */
+  public static EncodedKeySpec rawKeySpec(byte[] encodedKey) {
+    return new EncodedKeySpec(encodedKey) {
+      @Override
+      public String getFormat() {
+        return "raw";
+      }
+    };
   }
 
   private HpkeUtil() {}
