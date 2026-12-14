@@ -230,6 +230,8 @@ gen_maven_jar_rules(
         "//src/main/java/com/google/crypto/tink/hybrid/internal:hpke_util",
         "//src/main/java/com/google/crypto/tink/hybrid/internal:legacy_full_hybrid_decrypt",
         "//src/main/java/com/google/crypto/tink/hybrid/internal:legacy_full_hybrid_encrypt",
+        "//src/main/java/com/google/crypto/tink/hybrid/internal:mlkem_hpke_conscrypt_decrypt",
+        "//src/main/java/com/google/crypto/tink/hybrid/internal:mlkem_hpke_conscrypt_encrypt",
         "//src/main/java/com/google/crypto/tink/hybrid/internal:nist_curves_hpke_kem",
         "//src/main/java/com/google/crypto/tink/hybrid/internal:wrapped_hybrid_decrypt",
         "//src/main/java/com/google/crypto/tink/hybrid/internal:wrapped_hybrid_encrypt",
