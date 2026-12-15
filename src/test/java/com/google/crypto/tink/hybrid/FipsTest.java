@@ -25,6 +25,8 @@ import com.google.crypto.tink.KeysetHandle;
 import com.google.crypto.tink.config.TinkFips;
 import com.google.crypto.tink.hybrid.internal.EciesKeyCreator;
 import com.google.crypto.tink.hybrid.internal.HpkeKeyCreator;
+import com.google.crypto.tink.hybrid.internal.MlKemHpkeConscryptDecrypt;
+import com.google.crypto.tink.hybrid.internal.MlKemHpkeConscryptEncrypt;
 import com.google.crypto.tink.hybrid.internal.XWingHpkeConscryptDecrypt;
 import com.google.crypto.tink.hybrid.internal.XWingHpkeConscryptEncrypt;
 import com.google.crypto.tink.hybrid.internal.testing.EciesAeadHkdfTestUtil;
@@ -234,6 +236,44 @@ public final class FipsTest {
     } else {
       assertThat(XWingHpkeConscryptEncrypt.create(publicKey)).isNotNull();
       assertThat(XWingHpkeConscryptDecrypt.create(privateKey)).isNotNull();
+    }
+  }
+
+  @Test
+  public void mlKem768HpkeConscryptEncryptAndDecryptCreate() throws Exception {
+    Assume.assumeTrue(HpkeTestUtil.conscryptSupportsMlKemHpke(HpkeParameters.KemId.ML_KEM_768));
+    assertThat(MlKemHpkeConscryptEncrypt.isSupported(HpkeParameters.KemId.ML_KEM_768))
+        .isEqualTo(!TinkFips.useOnlyFips());
+    HpkePrivateKey privateKey =
+        (HpkePrivateKey) HpkeTestUtil.createMlKem768TestVector().getPrivateKey();
+    HpkePublicKey publicKey = privateKey.getPublicKey();
+    if (TinkFips.useOnlyFips()) {
+      assertThrows(
+          GeneralSecurityException.class, () -> MlKemHpkeConscryptEncrypt.create(publicKey));
+      assertThrows(
+          GeneralSecurityException.class, () -> MlKemHpkeConscryptDecrypt.create(privateKey));
+    } else {
+      assertThat(MlKemHpkeConscryptEncrypt.create(publicKey)).isNotNull();
+      assertThat(MlKemHpkeConscryptDecrypt.create(privateKey)).isNotNull();
+    }
+  }
+
+  @Test
+  public void mlKem1024HpkeConscryptEncryptAndDecryptCreate() throws Exception {
+    Assume.assumeTrue(HpkeTestUtil.conscryptSupportsMlKemHpke(HpkeParameters.KemId.ML_KEM_1024));
+    assertThat(MlKemHpkeConscryptEncrypt.isSupported(HpkeParameters.KemId.ML_KEM_1024))
+        .isEqualTo(!TinkFips.useOnlyFips());
+    HpkePrivateKey privateKey =
+        (HpkePrivateKey) HpkeTestUtil.createMlKem1024TestVector().getPrivateKey();
+    HpkePublicKey publicKey = privateKey.getPublicKey();
+    if (TinkFips.useOnlyFips()) {
+      assertThrows(
+          GeneralSecurityException.class, () -> MlKemHpkeConscryptEncrypt.create(publicKey));
+      assertThrows(
+          GeneralSecurityException.class, () -> MlKemHpkeConscryptDecrypt.create(privateKey));
+    } else {
+      assertThat(MlKemHpkeConscryptEncrypt.create(publicKey)).isNotNull();
+      assertThat(MlKemHpkeConscryptDecrypt.create(privateKey)).isNotNull();
     }
   }
 

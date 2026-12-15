@@ -62,6 +62,10 @@ public final class HpkeEncrypt implements HybridEncrypt {
     if (parameters.getKemId() == HpkeParameters.KemId.X_WING) {
       return XWingHpkeConscryptEncrypt.create(key);
     }
+    if (parameters.getKemId() == HpkeParameters.KemId.ML_KEM_768
+        || parameters.getKemId() == HpkeParameters.KemId.ML_KEM_1024) {
+      return MlKemHpkeConscryptEncrypt.create(key);
+    }
     return new HpkeEncrypt(
         key.getPublicKeyBytes(),
         HpkePrimitiveFactory.createKem(parameters.getKemId()),

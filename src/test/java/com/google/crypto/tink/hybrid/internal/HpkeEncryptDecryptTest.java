@@ -253,10 +253,7 @@ public final class HpkeEncryptDecryptTest {
   @Theory
   public void decryptCiphertext_works(@FromDataPoints("testVectors") HybridTestVector v)
       throws Exception {
-    if (v.getPrivateKey() instanceof HpkePrivateKey
-        && ((HpkePrivateKey) v.getPrivateKey()).getParameters().getKemId()
-            == HpkeParameters.KemId.X_WING
-        && !isXwingHpkeSupported()) {
+    if (isUnsupportedPostQuantumHpke(v)) {
       return;
     }
     HybridDecrypt hybridDecrypt = HpkeDecrypt.create((HpkePrivateKey) v.getPrivateKey());
@@ -267,10 +264,7 @@ public final class HpkeEncryptDecryptTest {
   @Theory
   public void decryptWrongContextInfo_throws(@FromDataPoints("testVectors") HybridTestVector v)
       throws Exception {
-    if (v.getPrivateKey() instanceof HpkePrivateKey
-        && ((HpkePrivateKey) v.getPrivateKey()).getParameters().getKemId()
-            == HpkeParameters.KemId.X_WING
-        && !isXwingHpkeSupported()) {
+    if (isUnsupportedPostQuantumHpke(v)) {
       return;
     }
     HybridDecrypt hybridDecrypt = HpkeDecrypt.create((HpkePrivateKey) v.getPrivateKey());
@@ -290,10 +284,7 @@ public final class HpkeEncryptDecryptTest {
   @Theory
   public void encryptThenDecryptMessage_works(@FromDataPoints("testVectors") HybridTestVector v)
       throws Exception {
-    if (v.getPrivateKey() instanceof HpkePrivateKey
-        && ((HpkePrivateKey) v.getPrivateKey()).getParameters().getKemId()
-            == HpkeParameters.KemId.X_WING
-        && !isXwingHpkeSupported()) {
+    if (isUnsupportedPostQuantumHpke(v)) {
       return;
     }
     HybridDecrypt hybridDecrypt = HpkeDecrypt.create((HpkePrivateKey) v.getPrivateKey());
@@ -302,6 +293,20 @@ public final class HpkeEncryptDecryptTest {
     byte[] ciphertext = hybridEncrypt.encrypt(v.getPlaintext(), v.getContextInfo());
     byte[] plaintext = hybridDecrypt.decrypt(ciphertext, v.getContextInfo());
     assertThat(Hex.encode(plaintext)).isEqualTo(Hex.encode(v.getPlaintext()));
+  }
+
+  private static boolean isUnsupportedPostQuantumHpke(HybridTestVector v) {
+    if (!(v.getPrivateKey() instanceof HpkePrivateKey)) {
+      return false;
+    }
+    HpkeParameters.KemId kemId = ((HpkePrivateKey) v.getPrivateKey()).getParameters().getKemId();
+    if (kemId == HpkeParameters.KemId.X_WING) {
+      return !isXwingHpkeSupported();
+    }
+    if (kemId == HpkeParameters.KemId.ML_KEM_768 || kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      return !HpkeTestUtil.isMlKemHpkeSupported(kemId);
+    }
+    return false;
   }
 
   // TODO(b/498579995): remove once X-WING HPKE is available in the OSS.

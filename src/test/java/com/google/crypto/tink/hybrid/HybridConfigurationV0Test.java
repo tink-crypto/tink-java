@@ -443,10 +443,7 @@ public class HybridConfigurationV0Test {
   public void decryptCiphertextWorks(@FromDataPoints("hybridTests") HybridTestVector v)
       throws Exception {
     Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
-    if (v.getPrivateKey() instanceof HpkePrivateKey
-        && ((HpkePrivateKey) v.getPrivateKey()).getParameters().getKemId()
-            == HpkeParameters.KemId.X_WING
-        && !isXwingHpkeSupported()) {
+    if (isUnsupportedPostQuantumHpke(v)) {
       return;
     }
 
@@ -470,10 +467,7 @@ public class HybridConfigurationV0Test {
   public void decryptWrongContextInfoThrows(@FromDataPoints("hybridTests") HybridTestVector v)
       throws Exception {
     Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
-    if (v.getPrivateKey() instanceof HpkePrivateKey
-        && ((HpkePrivateKey) v.getPrivateKey()).getParameters().getKemId()
-            == HpkeParameters.KemId.X_WING
-        && !isXwingHpkeSupported()) {
+    if (isUnsupportedPostQuantumHpke(v)) {
       return;
     }
 
@@ -507,10 +501,7 @@ public class HybridConfigurationV0Test {
   public void encryptThenDecryptMessageWorks(@FromDataPoints("hybridTests") HybridTestVector v)
       throws Exception {
     Assume.assumeFalse(TinkFipsUtil.useOnlyFips());
-    if (v.getPrivateKey() instanceof HpkePrivateKey
-        && ((HpkePrivateKey) v.getPrivateKey()).getParameters().getKemId()
-            == HpkeParameters.KemId.X_WING
-        && !isXwingHpkeSupported()) {
+    if (isUnsupportedPostQuantumHpke(v)) {
       return;
     }
 
@@ -541,6 +532,20 @@ public class HybridConfigurationV0Test {
               stream(HpkeTestUtil.createHpkeTestVectors()),
               stream(EciesAeadHkdfTestUtil.createEciesTestVectors()))
           .toArray(HybridTestVector[]::new);
+
+  private static boolean isUnsupportedPostQuantumHpke(HybridTestVector v) {
+    if (!(v.getPrivateKey() instanceof HpkePrivateKey)) {
+      return false;
+    }
+    HpkeParameters.KemId kemId = ((HpkePrivateKey) v.getPrivateKey()).getParameters().getKemId();
+    if (kemId == HpkeParameters.KemId.X_WING) {
+      return !isXwingHpkeSupported();
+    }
+    if (kemId == HpkeParameters.KemId.ML_KEM_768 || kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      return !HpkeTestUtil.isMlKemHpkeSupported(kemId);
+    }
+    return false;
+  }
 
   // TODO(b/498579995): remove once X-WING HPKE is available in the OSS.
   private static boolean isXwingHpkeSupported() {

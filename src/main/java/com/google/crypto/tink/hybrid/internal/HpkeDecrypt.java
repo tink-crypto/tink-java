@@ -76,7 +76,7 @@ public final class HpkeDecrypt implements HybridDecrypt {
     if (kemId.equals(HpkeParameters.KemId.DHKEM_P521_HKDF_SHA512)) {
       return 133;
     }
-    // That includes X-Wing.
+    // That includes X-Wing and ML-KEM.
     throw new GeneralSecurityException("Unrecognized or not NIST HPKE KEM identifier");
   }
 
@@ -94,7 +94,7 @@ public final class HpkeDecrypt implements HybridDecrypt {
       return new HpkeKemPrivateKey(
           convertedPrivateKeyBytes, privateKey.getPublicKey().getPublicKeyBytes());
     }
-    // That includes X-Wing.
+    // That includes X-Wing and ML-KEM.
     throw new GeneralSecurityException("Unrecognized or not NIST HPKE KEM identifier");
   }
 
@@ -105,6 +105,10 @@ public final class HpkeDecrypt implements HybridDecrypt {
     HpkeParameters parameters = privateKey.getParameters();
     if (parameters.getKemId() == HpkeParameters.KemId.X_WING) {
       return XWingHpkeConscryptDecrypt.create(privateKey);
+    }
+    if (parameters.getKemId() == HpkeParameters.KemId.ML_KEM_768
+        || parameters.getKemId() == HpkeParameters.KemId.ML_KEM_1024) {
+      return MlKemHpkeConscryptDecrypt.create(privateKey);
     }
     HpkeKem kem = HpkePrimitiveFactory.createKem(parameters.getKemId());
     HpkeKdf kdf = HpkePrimitiveFactory.createKdf(parameters.getKdfId());
