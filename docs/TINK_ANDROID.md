@@ -44,16 +44,17 @@ Artifact | Version
 `com.google.code.gson:gson` | 2.13.2
 `com.google.errorprone:error_prone_annotations` | 2.41.0
 
-For an application SBOM, include the transitive dependencies your build
-resolves and account for **Protobuf Java Lite 4.33.6**.
-For example, the [Android keyset reader](https://github.com/tink-crypto/tink-java/blob/v1.24.0/src/main/java/com/google/crypto/tink/BUILD.bazel#L175-L184)
-uses `com.google.protobuf:protobuf-javalite` from the
-[`MODULE.bazel`](https://github.com/tink-crypto/tink-java/blob/v1.24.0/MODULE.bazel#L5-L25).
-The [Android JAR build](https://github.com/tink-crypto/tink-java/blob/v1.24.0/BUILD.bazel#L673-L692)
-uses a [shading rule](https://github.com/tink-crypto/tink-java/blob/v1.24.0/jar_jar_rules.txt)
-to relocate its classes into the JAR, so a POM-only inventory misses them.
-Adding or upgrading a separate Protobuf dependency does not replace these
-classes.
+Include **Protobuf Java Lite 4.33.6** in your app's inventory along with
+the dependencies your build resolves. Tink Android bundles its own copy.
+Updating a separate Protobuf dependency in your app won't update this copy.
+
+- The [Android keyset reader](https://github.com/tink-crypto/tink-java/blob/v1.24.0/src/main/java/com/google/crypto/tink/BUILD.bazel#L175-L184)
+  uses `protobuf-javalite`. The [build configuration](https://github.com/tink-crypto/tink-java/blob/v1.24.0/MODULE.bazel#L5-L25)
+  adds `4.` to the Bazel module version `33.6` to get `4.33.6`.
+- The [Android build](https://github.com/tink-crypto/tink-java/blob/v1.24.0/BUILD.bazel#L673-L692)
+  [moves the Protobuf classes](https://github.com/tink-crypto/tink-java/blob/v1.24.0/jar_jar_rules.txt)
+  into a different package inside the JAR. That's why checking the POM
+  alone misses them.
 
 Use the JDK's `javap` to read the embedded runtime version. The values of
 `OSS_MAJOR`, `OSS_MINOR` and `OSS_PATCH` are 4, 33 and 6 respectively.
@@ -69,8 +70,6 @@ Check the [release notes](https://github.com/tink-crypto/tink-java/releases)
 and [Tink Java advisories](https://github.com/tink-crypto/tink-java/security/advisories)
 for affected and patched versions. See also [Security](SECURITY.md).
 
-The Bazel module version is `33.6`. The build prefixes it with `4.` to select
-the Java Lite artifact version `4.33.6`.
 For a Protobuf fix, compare the affected and fixed versions in the
 [Protobuf advisories](https://github.com/protocolbuffers/protobuf/security/advisories)
 with the embedded Java Lite version. Check whether the advisory applies to
