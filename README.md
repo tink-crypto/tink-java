@@ -34,6 +34,9 @@ To get a quick overview of Tink's design please take a look at
 
 The official documentation is available at https://developers.google.com/tink.
 
+See [Tink Android 1.24.0 artifacts and dependencies](docs/TINK_ANDROID.md)
+for release verification instructions.
+
 [devs_are_users_too_slides]: https://www.usenix.org/sites/default/files/conference/protected-files/hotsec15_slides_green.pdf
 
 ## Contact and mailing list
