@@ -23,9 +23,13 @@ import java.security.GeneralSecurityException;
 import java.security.Key;
 import java.security.KeyFactory;
 import java.security.KeyFactorySpi;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.KeyPairGeneratorSpi;
 import java.security.PrivateKey;
 import java.security.Provider;
 import java.security.PublicKey;
+import java.security.SecureRandom;
 import java.security.Security;
 import java.security.spec.EncodedKeySpec;
 import java.security.spec.KeySpec;
@@ -157,6 +161,16 @@ public final class HpkeUtilTest {
     }
   }
 
+  private static final class StubKeyPairGeneratorSpi extends KeyPairGeneratorSpi {
+    @Override
+    public void initialize(int keysize, SecureRandom random) {}
+
+    @Override
+    public KeyPair generateKeyPair() {
+      throw new UnsupportedOperationException();
+    }
+  }
+
   private static final class TestMlKemProvider extends Provider {
     // Provider(String, double, String) is required for Java 8 and pre-API-31 Android.
     @SuppressWarnings({"deprecation", "UnnecessaryJavacSuppressWarnings"})
@@ -164,6 +178,8 @@ public final class HpkeUtilTest {
       super("TestMlKem", 1.0, "Test provider");
       registerKeyFactory("ML-KEM-768");
       registerKeyFactory("ML-KEM-1024");
+      registerKeyPairGenerator("ML-KEM-768");
+      registerKeyPairGenerator("ML-KEM-1024");
     }
 
     private void registerKeyFactory(String algorithm) {
@@ -178,6 +194,22 @@ public final class HpkeUtilTest {
             @Override
             public Object newInstance(Object constructorParameter) {
               return new StubKeyFactorySpi();
+            }
+          });
+    }
+
+    private void registerKeyPairGenerator(String algorithm) {
+      putService(
+          new Provider.Service(
+              this,
+              "KeyPairGenerator",
+              algorithm,
+              StubKeyPairGeneratorSpi.class.getName(),
+              /* aliases= */ null,
+              /* attributes= */ null) {
+            @Override
+            public Object newInstance(Object constructorParameter) {
+              return new StubKeyPairGeneratorSpi();
             }
           });
     }
@@ -201,6 +233,30 @@ public final class HpkeUtilTest {
     assertThrows(
         GeneralSecurityException.class,
         () -> HpkeUtil.getMlKemKeyFactory(HpkeParameters.KemId.X_WING, Security.getProviders()[0]));
+  }
+
+  @Test
+  public void getMlKemKeyPairGenerator_works() throws Exception {
+    Provider provider = new TestMlKemProvider();
+
+    KeyPairGenerator mlKem768 =
+        HpkeUtil.getMlKemKeyPairGenerator(HpkeParameters.KemId.ML_KEM_768, provider);
+    KeyPairGenerator mlKem1024 =
+        HpkeUtil.getMlKemKeyPairGenerator(HpkeParameters.KemId.ML_KEM_1024, provider);
+
+    assertThat(mlKem768.getAlgorithm()).isEqualTo("ML-KEM-768");
+    assertThat(mlKem768.getProvider()).isSameInstanceAs(provider);
+    assertThat(mlKem1024.getAlgorithm()).isEqualTo("ML-KEM-1024");
+    assertThat(mlKem1024.getProvider()).isSameInstanceAs(provider);
+  }
+
+  @Test
+  public void getMlKemKeyPairGenerator_notMlKem_throws() throws Exception {
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            HpkeUtil.getMlKemKeyPairGenerator(
+                HpkeParameters.KemId.X_WING, new TestMlKemProvider()));
   }
 
   @Test

@@ -23,6 +23,7 @@ import com.google.crypto.tink.subtle.Bytes;
 import com.google.crypto.tink.subtle.EllipticCurves;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
+import java.security.KeyPairGenerator;
 import java.security.Provider;
 import java.security.spec.EncodedKeySpec;
 
@@ -234,6 +235,18 @@ public final class HpkeUtil {
     }
     if (kemId == HpkeParameters.KemId.ML_KEM_1024) {
       return KeyFactory.getInstance("ML-KEM-1024", provider);
+    }
+    throw new GeneralSecurityException("Not an ML-KEM KEM: " + kemId);
+  }
+
+  /** Returns the {@link KeyPairGenerator} of {@code provider} for the ML-KEM {@code kemId}. */
+  public static KeyPairGenerator getMlKemKeyPairGenerator(
+      HpkeParameters.KemId kemId, Provider provider) throws GeneralSecurityException {
+    if (kemId == HpkeParameters.KemId.ML_KEM_768) {
+      return KeyPairGenerator.getInstance("ML-KEM-768", provider);
+    }
+    if (kemId == HpkeParameters.KemId.ML_KEM_1024) {
+      return KeyPairGenerator.getInstance("ML-KEM-1024", provider);
     }
     throw new GeneralSecurityException("Not an ML-KEM KEM: " + kemId);
   }

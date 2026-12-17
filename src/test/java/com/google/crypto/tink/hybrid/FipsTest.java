@@ -294,4 +294,30 @@ public final class FipsTest {
       assertThat(HpkeKeyCreator.createKey(hpkeParameters, null)).isNotNull();
     }
   }
+
+  @Test
+  public void keyCreatorsCreateMlKem768Key() throws Exception {
+    HpkeParameters hpkeParameters =
+        ((HpkePrivateKey) HpkeTestUtil.createMlKem768TestVector().getPrivateKey()).getParameters();
+    if (TinkFips.useOnlyFips()) {
+      assertThrows(
+          GeneralSecurityException.class, () -> HpkeKeyCreator.createKey(hpkeParameters, null));
+    } else {
+      Assume.assumeTrue(HpkeTestUtil.conscryptSupportsMlKemHpke(HpkeParameters.KemId.ML_KEM_768));
+      assertThat(HpkeKeyCreator.createKey(hpkeParameters, null)).isNotNull();
+    }
+  }
+
+  @Test
+  public void keyCreatorsCreateMlKem1024Key() throws Exception {
+    HpkeParameters hpkeParameters =
+        ((HpkePrivateKey) HpkeTestUtil.createMlKem1024TestVector().getPrivateKey()).getParameters();
+    if (TinkFips.useOnlyFips()) {
+      assertThrows(
+          GeneralSecurityException.class, () -> HpkeKeyCreator.createKey(hpkeParameters, null));
+    } else {
+      Assume.assumeTrue(HpkeTestUtil.conscryptSupportsMlKemHpke(HpkeParameters.KemId.ML_KEM_1024));
+      assertThat(HpkeKeyCreator.createKey(hpkeParameters, null)).isNotNull();
+    }
+  }
 }

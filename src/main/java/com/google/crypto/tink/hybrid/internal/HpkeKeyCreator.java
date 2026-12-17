@@ -107,6 +107,30 @@ public final class HpkeKeyCreator {
       } catch (Exception e) {
         throw new GeneralSecurityException("Can't generate X-Wing key", e);
       }
+    } else if (parameters.getKemId().equals(HpkeParameters.KemId.ML_KEM_768)
+        || parameters.getKemId().equals(HpkeParameters.KemId.ML_KEM_1024)) {
+      Provider conscryptProvider = ConscryptUtil.providerOrNull();
+      if (conscryptProvider == null) {
+        throw new GeneralSecurityException(
+            "Can't generate ML-KEM key as Conscrypt is not available");
+      }
+      try {
+        KeyPairGenerator kpg =
+            HpkeUtil.getMlKemKeyPairGenerator(parameters.getKemId(), conscryptProvider);
+        KeyPair keyPair = kpg.generateKeyPair();
+        KeyFactory keyFactory =
+            HpkeUtil.getMlKemKeyFactory(parameters.getKemId(), conscryptProvider);
+        publicKeyBytes =
+            Bytes.copyFrom(
+                keyFactory.getKeySpec(keyPair.getPublic(), HpkeRawKeySpec.class).getEncoded());
+        // The raw encoding of an ML-KEM private key is its 64-byte seed.
+        privateKeyBytes =
+            SecretBytes.copyFrom(
+                keyFactory.getKeySpec(keyPair.getPrivate(), HpkeRawKeySpec.class).getEncoded(),
+                InsecureSecretKeyAccess.get());
+      } catch (Exception e) {
+        throw new GeneralSecurityException("Can't generate ML-KEM key", e);
+      }
     } else {
       throw new GeneralSecurityException("Unknown KEM ID");
     }
