@@ -30,6 +30,8 @@ import com.google.crypto.tink.signature.RsaSsaPssPublicKey;
 import com.google.crypto.tink.signature.internal.testing.RsaSsaPkcs1TestUtil;
 import com.google.crypto.tink.signature.internal.testing.RsaSsaPssTestUtil;
 import com.google.crypto.tink.subtle.Hex;
+import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
 import java.security.GeneralSecurityException;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -269,5 +271,211 @@ public final class RsaAsn1UtilTest {
     assertThrows(
         GeneralSecurityException.class,
         () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPkcs1PrivateKey(nonF4Pkcs1Key, params));
+  }
+
+  @Test
+  public void pkcs1RsaKeyToRsaSsaPssPrivateKey_overflowingLength_throwsGeneralSecurityException()
+      throws Exception {
+    RsaSsaPssParameters params =
+        RsaSsaPssParameters.builder()
+            .setModulusSizeBits(2048)
+            .setSigHashType(RsaSsaPssParameters.HashType.SHA256)
+            .setMgf1HashType(RsaSsaPssParameters.HashType.SHA256)
+            .setVariant(RsaSsaPssParameters.Variant.NO_PREFIX)
+            .setSaltLengthBytes(32)
+            .build();
+    // SEQUENCE { INTEGER 0, INTEGER with 4-byte length 0x7fffffff }.
+    byte[] malformed = Hex.decode("300902010002847fffffff");
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPssPrivateKey(malformed, params));
+  }
+
+  @Test
+  public void pkcs1RsaKeyToRsaSsaPkcs1PrivateKey_overflowingLength_throwsGeneralSecurityException()
+      throws Exception {
+    RsaSsaPkcs1Parameters params =
+        RsaSsaPkcs1Parameters.builder()
+            .setModulusSizeBits(2048)
+            .setPublicExponent(RsaSsaPkcs1Parameters.F4)
+            .setHashType(RsaSsaPkcs1Parameters.HashType.SHA256)
+            .setVariant(RsaSsaPkcs1Parameters.Variant.NO_PREFIX)
+            .build();
+    // SEQUENCE { INTEGER 0, INTEGER with 4-byte length 0x7fffffff }.
+    byte[] malformed = Hex.decode("300902010002847fffffff");
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPkcs1PrivateKey(malformed, params));
+  }
+
+  private static byte[] derLength(int len) {
+    if (len < 128) {
+      return new byte[] {(byte) len};
+    }
+    if (len < 256) {
+      return new byte[] {(byte) 0x81, (byte) len};
+    }
+    return new byte[] {(byte) 0x82, (byte) (len >> 8), (byte) len};
+  }
+
+  private static byte[] derInteger(BigInteger value) throws Exception {
+    byte[] bytes = value.toByteArray();
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    out.write(0x02);
+    out.write(derLength(bytes.length));
+    out.write(bytes);
+    return out.toByteArray();
+  }
+
+  private static byte[] encodePkcs1RsaPrivateKey(
+      BigInteger n,
+      BigInteger e,
+      BigInteger d,
+      BigInteger p,
+      BigInteger q,
+      BigInteger dP,
+      BigInteger dQ,
+      BigInteger qInv)
+      throws Exception {
+    ByteArrayOutputStream body = new ByteArrayOutputStream();
+    body.write(derInteger(BigInteger.ZERO));
+    body.write(derInteger(n));
+    body.write(derInteger(e));
+    body.write(derInteger(d));
+    body.write(derInteger(p));
+    body.write(derInteger(q));
+    body.write(derInteger(dP));
+    body.write(derInteger(dQ));
+    body.write(derInteger(qInv));
+    byte[] bodyBytes = body.toByteArray();
+    ByteArrayOutputStream seq = new ByteArrayOutputStream();
+    seq.write(0x30);
+    seq.write(derLength(bodyBytes.length));
+    seq.write(bodyBytes);
+    return seq.toByteArray();
+  }
+
+  @Test
+  public void pkcs1RsaKeyToRsaSsaPssPrivateKey_negativePrivateIntegers_throws() throws Exception {
+    RsaSsaPssParameters params =
+        RsaSsaPssParameters.builder()
+            .setModulusSizeBits(2048)
+            .setSigHashType(RsaSsaPssParameters.HashType.SHA256)
+            .setMgf1HashType(RsaSsaPssParameters.HashType.SHA256)
+            .setVariant(RsaSsaPssParameters.Variant.NO_PREFIX)
+            .setSaltLengthBytes(32)
+            .build();
+    RsaSsaPssPrivateKey valid = RsaSsaPssTestUtil.privateKeyFor2048BitParameters(params, null);
+    BigInteger n = valid.getPublicKey().getModulus();
+    BigInteger e = params.getPublicExponent();
+    BigInteger d = valid.getPrivateExponent().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger p = valid.getPrimeP().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger q = valid.getPrimeQ().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger dP = valid.getPrimeExponentP().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger dQ = valid.getPrimeExponentQ().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger qInv = valid.getCrtCoefficient().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger pMinusOne = p.subtract(BigInteger.ONE);
+    BigInteger qMinusOne = q.subtract(BigInteger.ONE);
+    BigInteger lambda = pMinusOne.divide(pMinusOne.gcd(qMinusOne)).multiply(qMinusOne);
+
+    // Negative values that remain congruent modulo lambda / (p-1) / (q-1) / p.
+    byte[] negD = encodePkcs1RsaPrivateKey(n, e, d.subtract(lambda), p, q, dP, dQ, qInv);
+    byte[] negDp = encodePkcs1RsaPrivateKey(n, e, d, p, q, dP.subtract(pMinusOne), dQ, qInv);
+    byte[] negDq = encodePkcs1RsaPrivateKey(n, e, d, p, q, dP, dQ.subtract(qMinusOne), qInv);
+    byte[] negQInv = encodePkcs1RsaPrivateKey(n, e, d, p, q, dP, dQ, qInv.subtract(p));
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPssPrivateKey(negD, params));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPssPrivateKey(negDp, params));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPssPrivateKey(negDq, params));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPssPrivateKey(negQInv, params));
+  }
+
+  @Test
+  public void pkcs1RsaKeyToRsaSsaPkcs1PrivateKey_negativePrivateIntegers_throws() throws Exception {
+    RsaSsaPkcs1Parameters params =
+        RsaSsaPkcs1Parameters.builder()
+            .setModulusSizeBits(2048)
+            .setPublicExponent(RsaSsaPkcs1Parameters.F4)
+            .setHashType(RsaSsaPkcs1Parameters.HashType.SHA256)
+            .setVariant(RsaSsaPkcs1Parameters.Variant.NO_PREFIX)
+            .build();
+    RsaSsaPkcs1PrivateKey valid = RsaSsaPkcs1TestUtil.privateKeyFor2048BitParameters(params, null);
+    BigInteger n = valid.getPublicKey().getModulus();
+    BigInteger e = params.getPublicExponent();
+    BigInteger d = valid.getPrivateExponent().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger p = valid.getPrimeP().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger q = valid.getPrimeQ().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger dP = valid.getPrimeExponentP().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger dQ = valid.getPrimeExponentQ().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger qInv = valid.getCrtCoefficient().getBigInteger(InsecureSecretKeyAccess.get());
+    BigInteger pMinusOne = p.subtract(BigInteger.ONE);
+    BigInteger qMinusOne = q.subtract(BigInteger.ONE);
+    BigInteger lambda = pMinusOne.divide(pMinusOne.gcd(qMinusOne)).multiply(qMinusOne);
+
+    byte[] negD = encodePkcs1RsaPrivateKey(n, e, d.subtract(lambda), p, q, dP, dQ, qInv);
+    byte[] negDp = encodePkcs1RsaPrivateKey(n, e, d, p, q, dP.subtract(pMinusOne), dQ, qInv);
+    byte[] negDq = encodePkcs1RsaPrivateKey(n, e, d, p, q, dP, dQ.subtract(qMinusOne), qInv);
+    byte[] negQInv = encodePkcs1RsaPrivateKey(n, e, d, p, q, dP, dQ, qInv.subtract(p));
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPkcs1PrivateKey(negD, params));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPkcs1PrivateKey(negDp, params));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPkcs1PrivateKey(negDq, params));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPkcs1PrivateKey(negQInv, params));
+  }
+
+  @Test
+  public void pkcs1RsaKeyToRsaSsaPssPrivateKey_nonF4ParametersExponent_throws() throws Exception {
+    RsaSsaPssParameters nonF4Params =
+        RsaSsaPssParameters.builder()
+            .setModulusSizeBits(2048)
+            .setPublicExponent(BigInteger.valueOf(65539))
+            .setSigHashType(RsaSsaPssParameters.HashType.SHA256)
+            .setMgf1HashType(RsaSsaPssParameters.HashType.SHA256)
+            .setVariant(RsaSsaPssParameters.Variant.NO_PREFIX)
+            .setSaltLengthBytes(32)
+            .build();
+    byte[] inputPkcs1 = Hex.decode(HARDCODED_PRIVATE_KEY_HEX);
+
+    GeneralSecurityException ex =
+        assertThrows(
+            GeneralSecurityException.class,
+            () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPssPrivateKey(inputPkcs1, nonF4Params));
+    assertThat(ex).hasMessageThat().contains("public exponent");
+  }
+
+  @Test
+  public void pkcs1RsaKeyToRsaSsaPkcs1PrivateKey_nonF4ParametersExponent_throws() throws Exception {
+    RsaSsaPkcs1Parameters nonF4Params =
+        RsaSsaPkcs1Parameters.builder()
+            .setModulusSizeBits(2048)
+            .setPublicExponent(BigInteger.valueOf(65539))
+            .setHashType(RsaSsaPkcs1Parameters.HashType.SHA256)
+            .setVariant(RsaSsaPkcs1Parameters.Variant.NO_PREFIX)
+            .build();
+    byte[] inputPkcs1 = Hex.decode(HARDCODED_PRIVATE_KEY_HEX);
+
+    GeneralSecurityException ex =
+        assertThrows(
+            GeneralSecurityException.class,
+            () -> RsaAsn1Util.pkcs1RsaKeyToRsaSsaPkcs1PrivateKey(inputPkcs1, nonF4Params));
+    assertThat(ex).hasMessageThat().contains("public exponent");
   }
 }

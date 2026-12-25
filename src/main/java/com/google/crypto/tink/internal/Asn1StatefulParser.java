@@ -219,6 +219,23 @@ public final class Asn1StatefulParser implements AutoCloseable {
   public byte[] consumeOid() throws Asn1ParserException {
     checkNotClosed();
     int length = consumeTagAndLength(Asn1TagConstants.TAG_OBJECT_IDENTIFIER);
+    if (length == 0) {
+      throw new Asn1ParserException("Failed to parse ASN.1 DER encoded key");
+    }
+    // Validate DER subidentifier encoding per ITU-T X.690 Section 8.19.2:
+    // each base-128 subidentifier must be minimally encoded (cannot start with 0x80) and must
+    // terminate with an octet whose MSB is 0.
+    boolean startOfSubidentifier = true;
+    for (int i = 0; i < length; i++) {
+      int b = data[offset + i] & 0xFF;
+      if (startOfSubidentifier && b == 0x80) {
+        throw new Asn1ParserException("Failed to parse ASN.1 DER encoded key");
+      }
+      startOfSubidentifier = (b & 0x80) == 0;
+    }
+    if (!startOfSubidentifier) {
+      throw new Asn1ParserException("Failed to parse ASN.1 DER encoded key");
+    }
     byte[] result = Arrays.copyOfRange(data, offset, offset + length);
     offset += length;
     return result;
@@ -236,7 +253,7 @@ public final class Asn1StatefulParser implements AutoCloseable {
     int initialByte = consumeByte();
     if ((initialByte & 0x80) == 0) {
       // Short form length (0..127)
-      if (offset + initialByte > limit) {
+      if (initialByte > limit - offset) {
         throw new Asn1ParserException("Failed to parse ASN.1 DER encoded key");
       }
       return initialByte;
@@ -253,7 +270,7 @@ public final class Asn1StatefulParser implements AutoCloseable {
     if (numLengthBytes > 4) {
       throw new Asn1ParserException("Failed to parse ASN.1 DER encoded key");
     }
-    if (offset + numLengthBytes > limit) {
+    if (numLengthBytes > limit - offset) {
       throw new Asn1ParserException("Failed to parse ASN.1 DER encoded key");
     }
 
@@ -266,7 +283,7 @@ public final class Asn1StatefulParser implements AutoCloseable {
       length = (length << 8) | nextByte;
     }
 
-    if (length < 128 || length < 0 || offset + length > limit) {
+    if (length < 128 || length > limit - offset) {
       throw new Asn1ParserException("Failed to parse ASN.1 DER encoded key");
     }
 

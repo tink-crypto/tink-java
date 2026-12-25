@@ -258,6 +258,15 @@ public final class RsaAsn1Util {
     return Asn1EncodingUtil.createSequence(elements);
   }
 
+  private static BigInteger consumePositiveInteger(Asn1StatefulParser parser)
+      throws Asn1StatefulParser.Asn1ParserException, GeneralSecurityException {
+    BigInteger value = parser.consumeInteger();
+    if (value.signum() <= 0) {
+      throw new GeneralSecurityException("RSA key integer component must be positive");
+    }
+    return value;
+  }
+
   /**
    * Parses a PKCS#1 encoded RSA private key and constructs a Tink {@link RsaSsaPssPrivateKey} using
    * the provided {@link RsaSsaPssParameters}.
@@ -267,6 +276,11 @@ public final class RsaAsn1Util {
   @AccessesPartialKey
   public static RsaSsaPssPrivateKey pkcs1RsaKeyToRsaSsaPssPrivateKey(
       byte[] pkcs1Key, RsaSsaPssParameters parameters) throws GeneralSecurityException {
+    if (!parameters.getPublicExponent().equals(RsaSsaPssParameters.F4)) {
+      throw new GeneralSecurityException(
+          "Unsupported public exponent in parameters: "
+              + parameters.getPublicExponent().toString(16));
+    }
     BigInteger version;
     BigInteger modulus;
     BigInteger publicExponent;
@@ -283,20 +297,18 @@ public final class RsaAsn1Util {
         throw new GeneralSecurityException(
             "Unsupported PKCS#1 RSA private key version: " + version);
       }
-      modulus = sequenceParser.consumeInteger();
-      publicExponent = sequenceParser.consumeInteger();
-      privateExponent = sequenceParser.consumeInteger();
-      primeP = sequenceParser.consumeInteger();
-      primeQ = sequenceParser.consumeInteger();
-      primeExponentP = sequenceParser.consumeInteger();
-      primeExponentQ = sequenceParser.consumeInteger();
-      crtCoefficient = sequenceParser.consumeInteger();
+      modulus = consumePositiveInteger(sequenceParser);
+      publicExponent = consumePositiveInteger(sequenceParser);
+      privateExponent = consumePositiveInteger(sequenceParser);
+      primeP = consumePositiveInteger(sequenceParser);
+      primeQ = consumePositiveInteger(sequenceParser);
+      primeExponentP = consumePositiveInteger(sequenceParser);
+      primeExponentQ = consumePositiveInteger(sequenceParser);
+      crtCoefficient = consumePositiveInteger(sequenceParser);
     } catch (Asn1StatefulParser.Asn1ParserException e) {
       throw new GeneralSecurityException("Failed to parse PKCS#1 RSA private key", e);
     }
 
-    // There is no need to additionally check the public exponent in the Parameters, since the
-    // Builder there only allows F4.
     if (!publicExponent.equals(RsaSsaPssParameters.F4)) {
       throw new GeneralSecurityException(
           "Unsupported public exponent for RSA key: " + publicExponent.toString(16));
@@ -328,6 +340,11 @@ public final class RsaAsn1Util {
   @AccessesPartialKey
   public static RsaSsaPkcs1PrivateKey pkcs1RsaKeyToRsaSsaPkcs1PrivateKey(
       byte[] pkcs1Key, RsaSsaPkcs1Parameters parameters) throws GeneralSecurityException {
+    if (!parameters.getPublicExponent().equals(RsaSsaPkcs1Parameters.F4)) {
+      throw new GeneralSecurityException(
+          "Unsupported public exponent in parameters: "
+              + parameters.getPublicExponent().toString(16));
+    }
     BigInteger version;
     BigInteger modulus;
     BigInteger publicExponent;
@@ -344,20 +361,18 @@ public final class RsaAsn1Util {
         throw new GeneralSecurityException(
             "Unsupported PKCS#1 RSA private key version: " + version);
       }
-      modulus = sequenceParser.consumeInteger();
-      publicExponent = sequenceParser.consumeInteger();
-      privateExponent = sequenceParser.consumeInteger();
-      primeP = sequenceParser.consumeInteger();
-      primeQ = sequenceParser.consumeInteger();
-      primeExponentP = sequenceParser.consumeInteger();
-      primeExponentQ = sequenceParser.consumeInteger();
-      crtCoefficient = sequenceParser.consumeInteger();
+      modulus = consumePositiveInteger(sequenceParser);
+      publicExponent = consumePositiveInteger(sequenceParser);
+      privateExponent = consumePositiveInteger(sequenceParser);
+      primeP = consumePositiveInteger(sequenceParser);
+      primeQ = consumePositiveInteger(sequenceParser);
+      primeExponentP = consumePositiveInteger(sequenceParser);
+      primeExponentQ = consumePositiveInteger(sequenceParser);
+      crtCoefficient = consumePositiveInteger(sequenceParser);
     } catch (Asn1StatefulParser.Asn1ParserException e) {
       throw new GeneralSecurityException("Failed to parse PKCS#1 RSA private key", e);
     }
 
-    // There is no need to additionally check the public exponent in the Parameters, since the
-    // Builder there only allows F4.
     if (!publicExponent.equals(RsaSsaPkcs1Parameters.F4)) {
       throw new GeneralSecurityException(
           "Unsupported public exponent for RSA key: " + publicExponent.toString(16));

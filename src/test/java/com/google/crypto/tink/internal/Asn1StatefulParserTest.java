@@ -455,4 +455,122 @@ public final class Asn1StatefulParserTest {
     parser.close();
     assertThrows(IllegalStateException.class, parser::hasRemaining);
   }
+
+  @Test
+  @SuppressWarnings("MustBeClosed")
+  public void consumeOctetString_overflowingLength_throwsAsn1ParserException() {
+    // offset = 6, length = 0x7fffffff -> offset + length overflows signed 32-bit int.
+    byte[] data = Hex.decode("04847fffffff01020304");
+
+    Asn1StatefulParser parser = new Asn1StatefulParser(data);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::consumeOctetString);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::close);
+  }
+
+  @Test
+  @SuppressWarnings("MustBeClosed")
+  public void consumeOctetString_boundaryOverflowLength_throwsAsn1ParserException() {
+    // offset = 6, length = Integer.MAX_VALUE - 5 (0x7ffffffa), so offset + length wraps to
+    // Integer.MIN_VALUE.
+    byte[] data = Hex.decode("04847ffffffa0102");
+
+    Asn1StatefulParser parser = new Asn1StatefulParser(data);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::consumeOctetString);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::close);
+  }
+
+  @Test
+  @SuppressWarnings("MustBeClosed")
+  public void consumeInteger_overflowingLength_throwsAsn1ParserException() {
+    // offset = 6, length = 0x7fffffff with no remaining payload bytes.
+    byte[] data = Hex.decode("02847fffffff");
+
+    Asn1StatefulParser parser = new Asn1StatefulParser(data);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::consumeInteger);
+  }
+
+  @Test
+  @SuppressWarnings("MustBeClosed")
+  public void consumeBitString_overflowingLength_throwsAsn1ParserException() {
+    byte[] data = Hex.decode("03847fffffff0001");
+
+    Asn1StatefulParser parser = new Asn1StatefulParser(data);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::consumeBitString);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::close);
+  }
+
+  @Test
+  @SuppressWarnings("MustBeClosed")
+  public void consumeOid_overflowingLength_throwsAsn1ParserException() {
+    byte[] data = Hex.decode("06847fffffff0102");
+
+    Asn1StatefulParser parser = new Asn1StatefulParser(data);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::consumeOid);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::close);
+  }
+
+  @Test
+  @SuppressWarnings("MustBeClosed")
+  public void consumeSequence_overflowingLength_throwsAsn1ParserException() {
+    byte[] data = Hex.decode("30847fffffff020105");
+
+    Asn1StatefulParser parser = new Asn1StatefulParser(data);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::consumeSequence);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::close);
+  }
+
+  @Test
+  @SuppressWarnings("MustBeClosed")
+  public void consumeTaggedBytes_overflowingLength_throwsAsn1ParserException() {
+    byte[] data = Hex.decode("a0847fffffff020105");
+
+    Asn1StatefulParser parser = new Asn1StatefulParser(data);
+    assertThrows(
+        Asn1StatefulParser.Asn1ParserException.class,
+        () -> parser.consumeTaggedBytes((byte) 0xa0));
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::close);
+  }
+
+  @Test
+  @SuppressWarnings("MustBeClosed")
+  public void consumeOid_zeroLength_throwsAsn1ParserException() throws Exception {
+    byte[] data = Hex.decode("0600");
+
+    Asn1StatefulParser parser = new Asn1StatefulParser(data);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::consumeOid);
+    parser.close();
+  }
+
+  @Test
+  @SuppressWarnings("MustBeClosed")
+  public void consumeOid_nonMinimalLeadingZeroSubidentifier_throwsAsn1ParserException() {
+    // 0x80 cannot start a base-128 subidentifier (ITU-T X.690 Section 8.19.2).
+    byte[] leadingFirst = Hex.decode("06028001");
+    Asn1StatefulParser parser1 = new Asn1StatefulParser(leadingFirst);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser1::consumeOid);
+
+    byte[] leadingSecond = Hex.decode("06032a8001");
+    Asn1StatefulParser parser2 = new Asn1StatefulParser(leadingSecond);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser2::consumeOid);
+  }
+
+  @Test
+  @SuppressWarnings("MustBeClosed")
+  public void consumeOid_truncatedSubidentifier_throwsAsn1ParserException() {
+    // Final octet has continuation bit (0x80) set.
+    byte[] data = Hex.decode("06022a86");
+
+    Asn1StatefulParser parser = new Asn1StatefulParser(data);
+    assertThrows(Asn1StatefulParser.Asn1ParserException.class, parser::consumeOid);
+  }
+
+  @Test
+  public void consumeOid_validMiddleZeroContinuationByte_works() throws Exception {
+    // Subidentifier 81 80 01 encodes 1*128^2 + 0*128 + 1 = 16385 (0x80 is a middle octet, valid).
+    byte[] data = Hex.decode("06042a818001");
+
+    try (Asn1StatefulParser parser = new Asn1StatefulParser(data)) {
+      assertThat(parser.consumeOid()).isEqualTo(Hex.decode("2a818001"));
+    }
+  }
 }
