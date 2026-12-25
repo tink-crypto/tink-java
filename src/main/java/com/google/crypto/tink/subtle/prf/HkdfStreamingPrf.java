@@ -53,6 +53,9 @@ public class HkdfStreamingPrf implements StreamingPrf {
               .build();
 
   private static String getJavaxHmacName(HashType hashType) throws GeneralSecurityException {
+    if (hashType == null) {
+      throw new GeneralSecurityException("hashType must not be null");
+    }
     switch (hashType) {
       case SHA1:
         return "HmacSha1";
@@ -87,7 +90,7 @@ public class HkdfStreamingPrf implements StreamingPrf {
     }
     this.hashType = hashType;
     this.ikm = Arrays.copyOf(ikm, ikm.length);
-    this.salt = Arrays.copyOf(salt, salt.length);
+    this.salt = salt == null ? new byte[0] : Arrays.copyOf(salt, salt.length);
   }
 
   public static StreamingPrf create(HkdfPrfKey key) throws GeneralSecurityException {
@@ -145,10 +148,11 @@ public class HkdfStreamingPrf implements StreamingPrf {
       toBuffer(buffer).reset();
       mac.update(buffer);
       mac.update(input);
-      ctr = ctr + 1;
-      mac.update((byte) ctr);
+      int nextCtr = ctr + 1;
+      mac.update((byte) nextCtr);
       buffer = ByteBuffer.wrap(mac.doFinal());
       toBuffer(buffer).mark();
+      ctr = nextCtr;
     }
 
     @Override
@@ -171,6 +175,18 @@ public class HkdfStreamingPrf implements StreamingPrf {
 
     @Override
     public int read(byte[] b, int off, int len) throws IOException {
+      if (b == null) {
+        throw new NullPointerException("b must not be null");
+      }
+      if (off < 0 || len < 0 || len > b.length - off) {
+        throw new IndexOutOfBoundsException();
+      }
+      if (len == 0) {
+        return 0;
+      }
+      if (failed) {
+        throw new IOException("HkdfInputStream failed");
+      }
       int totalRead = 0;
       try {
         if (ctr == -1) {
@@ -178,11 +194,11 @@ public class HkdfStreamingPrf implements StreamingPrf {
         }
 
         while (totalRead < len) {
-
           if (!buffer.hasRemaining()) {
             if (ctr == 255) {
-              // End of stream.
-              return totalRead;
+              // End of stream. Per java.io.InputStream.read(byte[], int, int), return -1 if no
+              // bytes were read and len > 0.
+              return totalRead == 0 ? -1 : totalRead;
             }
             updateBuffer();
           }
@@ -194,6 +210,7 @@ public class HkdfStreamingPrf implements StreamingPrf {
         }
       } catch (GeneralSecurityException e) {
         mac = null;
+        failed = true;
         throw new IOException("HkdfInputStream failed", e);
       }
       return totalRead;
@@ -212,6 +229,7 @@ public class HkdfStreamingPrf implements StreamingPrf {
     // The current value of i which for which we store T(i) in buffer, or -1 if we are not
     // initialized.
     private int ctr;
+    private boolean failed;
   }
 
   @Override

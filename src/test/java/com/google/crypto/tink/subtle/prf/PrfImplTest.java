@@ -32,6 +32,7 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 import org.junit.function.ThrowingRunnable;
 import org.junit.runner.RunWith;
@@ -44,6 +45,7 @@ import org.junit.runners.JUnit4;
  */
 @RunWith(JUnit4.class)
 public class PrfImplTest {
+  private static final AtomicInteger STREAM_CLOSE_COUNT = new AtomicInteger(0);
 
   @Test
   public void testComputePrf_returnsExpectedSize() throws Exception {
@@ -199,5 +201,123 @@ public class PrfImplTest {
             prf.compute("input".getBytes(UTF_8), 0);
           }
         });
+  }
+
+  @Test
+  public void testComputePrf_hugeOutputLengthDoesNotPreallocateOrOom() throws Exception {
+    PrfImpl hkdfPrf =
+        PrfImpl.wrap(
+            new HkdfStreamingPrf(
+                HashType.SHA256, "key01234567890123456".getBytes(UTF_8), "salt".getBytes(UTF_8)));
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> hkdfPrf.compute("input".getBytes(UTF_8), Integer.MAX_VALUE));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> hkdfPrf.compute("input".getBytes(UTF_8), 1 << 30));
+
+    PrfImpl shortPrf =
+        PrfImpl.wrap(
+            new StreamingPrf() {
+              @Override
+              public InputStream computePrf(byte[] input) {
+                return new ByteArrayInputStream(new byte[] {1, 2, 3, 4, 5});
+              }
+            });
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> shortPrf.compute("input".getBytes(UTF_8), Integer.MAX_VALUE));
+  }
+
+  @Test
+  public void testComputePrf_maxHkdfOutputLengthMatchesHkdf() throws Exception {
+    byte[] ikm = Random.randBytes(32);
+    byte[] salt = Random.randBytes(16);
+    byte[] info = "max-length-test".getBytes(UTF_8);
+    int maxSha512Length = 255 * 64;
+    PrfImpl prf = PrfImpl.wrap(new HkdfStreamingPrf(HashType.SHA512, ikm, salt));
+
+    byte[] out = prf.compute(info, maxSha512Length);
+    assertThat(out).isEqualTo(Hkdf.computeHkdf("HmacSha512", ikm, salt, info, maxSha512Length));
+    assertThrows(GeneralSecurityException.class, () -> prf.compute(info, maxSha512Length + 1));
+  }
+
+  @Test
+  public void testComputePrf_nullOrInvalidStreamThrowsGeneralSecurityException() throws Exception {
+    PrfImpl nullStreamPrf =
+        PrfImpl.wrap(
+            new StreamingPrf() {
+              @Override
+              public InputStream computePrf(byte[] input) {
+                return null;
+              }
+            });
+    assertThrows(
+        GeneralSecurityException.class, () -> nullStreamPrf.compute("input".getBytes(UTF_8), 16));
+
+    PrfImpl overReportingStreamPrf =
+        PrfImpl.wrap(
+            new StreamingPrf() {
+              @Override
+              public InputStream computePrf(byte[] input) {
+                return new InputStream() {
+                  @Override
+                  public int read() {
+                    return 0;
+                  }
+
+                  @Override
+                  public int read(byte[] b, int off, int len) {
+                    return len + 1;
+                  }
+                };
+              }
+            });
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> overReportingStreamPrf.compute("input".getBytes(UTF_8), 16));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> overReportingStreamPrf.compute("input".getBytes(UTF_8), 8192));
+  }
+
+  @Test
+  public void testComputePrf_boundaryAroundPreallocationLimitMatchesHkdf() throws Exception {
+    byte[] ikm = Random.randBytes(32);
+    byte[] salt = Random.randBytes(16);
+    byte[] info = "boundary-test".getBytes(UTF_8);
+    PrfImpl prf = PrfImpl.wrap(new HkdfStreamingPrf(HashType.SHA256, ikm, salt));
+
+    for (int length : new int[] {4095, 4096, 4097, 8160}) {
+      assertThat(prf.compute(info, length))
+          .isEqualTo(Hkdf.computeHkdf("HmacSha256", ikm, salt, info, length));
+    }
+    assertThrows(GeneralSecurityException.class, () -> prf.compute(info, 8161));
+  }
+
+  @Test
+  public void testComputePrf_closesStreamOnSuccessAndFailure() throws Exception {
+    STREAM_CLOSE_COUNT.set(0);
+    PrfImpl prf =
+        PrfImpl.wrap(
+            new StreamingPrf() {
+              @Override
+              public InputStream computePrf(byte[] input) {
+                return new ByteArrayInputStream(new byte[] {1, 2, 3, 4, 5}) {
+                  @Override
+                  public void close() {
+                    STREAM_CLOSE_COUNT.incrementAndGet();
+                  }
+                };
+              }
+            });
+
+    assertThat(prf.compute("input".getBytes(UTF_8), 5)).isEqualTo(new byte[] {1, 2, 3, 4, 5});
+    assertThat(STREAM_CLOSE_COUNT.get()).isEqualTo(1);
+
+    assertThrows(GeneralSecurityException.class, () -> prf.compute("input".getBytes(UTF_8), 6));
+    assertThat(STREAM_CLOSE_COUNT.get()).isEqualTo(2);
   }
 }
