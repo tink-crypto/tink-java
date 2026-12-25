@@ -37,6 +37,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.security.GeneralSecurityException;
+import java.security.InvalidAlgorithmParameterException;
 import java.util.Arrays;
 import java.util.HashSet;
 import org.junit.Assume;
@@ -275,6 +276,113 @@ public class AesCtrHmacStreamingTest {
                 /* tagSizeInBytes= */ 12,
                 /* ciphertextSegmentSize= */ 4096,
                 /* firstSegmentOffset= */ -1));
+  }
+
+  @Test
+  public void testConstructor_firstSegmentOffsetOverflow_throws() throws Exception {
+    Assume.assumeFalse(TinkFips.useOnlyFips());
+
+    byte[] ikm = Hex.decode("000102030405060708090a0b0c0d0e0f00112233445566778899aabbccddeeff");
+    for (int segmentSize : new int[] {-100, 0, 10, 64, Integer.MAX_VALUE}) {
+      assertThrows(
+          InvalidAlgorithmParameterException.class,
+          () ->
+              new AesCtrHmacStreaming(
+                  ikm,
+                  "HmacSha256",
+                  /* keySizeInBytes= */ 16,
+                  "HmacSha256",
+                  /* tagSizeInBytes= */ 16,
+                  /* ciphertextSegmentSize= */ segmentSize,
+                  /* firstSegmentOffset= */ Integer.MAX_VALUE));
+    }
+
+    // AES-128 + 12-byte tag: headerLength = 24, overhead = 12 -> sum = 36.
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () ->
+            new AesCtrHmacStreaming(
+                ikm,
+                "HmacSha256",
+                /* keySizeInBytes= */ 16,
+                "HmacSha256",
+                /* tagSizeInBytes= */ 12,
+                /* ciphertextSegmentSize= */ Integer.MAX_VALUE,
+                /* firstSegmentOffset= */ Integer.MAX_VALUE - 36));
+
+    // Exact maximum valid firstSegmentOffset with Integer.MAX_VALUE segment size.
+    AesCtrHmacStreaming maxValid =
+        new AesCtrHmacStreaming(
+            ikm,
+            "HmacSha256",
+            /* keySizeInBytes= */ 16,
+            "HmacSha256",
+            /* tagSizeInBytes= */ 12,
+            /* ciphertextSegmentSize= */ Integer.MAX_VALUE,
+            /* firstSegmentOffset= */ Integer.MAX_VALUE - 37);
+    assertThat(maxValid.getCiphertextOffset()).isEqualTo(Integer.MAX_VALUE - 13);
+    assertThat(maxValid.getPlaintextSegmentSize()).isEqualTo(Integer.MAX_VALUE - 12);
+  }
+
+  @Test
+  public void testConstructor_tagAlgoAndTagSizeValidation() throws Exception {
+    Assume.assumeFalse(TinkFips.useOnlyFips());
+
+    byte[] ikm = Hex.decode("000102030405060708090a0b0c0d0e0f");
+
+    // Standard JCA / uppercase names must still enforce the per-algorithm max tag length.
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacSHA1", 21, 256, 0));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HMACSHA1", 21, 256, 0));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacSHA224", 29, 256, 0));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacSHA256", 33, 256, 0));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HMACSHA256", 64, 256, 0));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () ->
+            new AesCtrHmacStreaming(
+                ikm, "HmacSha256", 16, "HMACSHA256", Integer.MAX_VALUE, 10, 0));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacSHA384", 49, 256, 0));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacSHA512", 65, 256, 0));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HMACSHA512", 65, 256, 0));
+
+    // Unknown or unsupported MAC algorithms are rejected at construction time.
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacMD5", 16, 256, 0));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "UnknownMac", 16, 256, 0));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> new AesCtrHmacStreaming(ikm, "HmacSha256", 16, null, 16, 256, 0));
+
+    // Valid JCA standard algorithm names and maximum tag sizes continue to work.
+    StreamingTestUtil.testEncryptDecrypt(
+        new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacSHA1", 20, 256, 0), 0, 100, 32);
+    StreamingTestUtil.testEncryptDecrypt(
+        new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacSHA224", 28, 256, 0), 0, 100, 32);
+    StreamingTestUtil.testEncryptDecrypt(
+        new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacSHA256", 32, 256, 0), 0, 100, 32);
+    StreamingTestUtil.testEncryptDecrypt(
+        new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacSHA384", 48, 256, 0), 0, 100, 32);
+    StreamingTestUtil.testEncryptDecrypt(
+        new AesCtrHmacStreaming(ikm, "HmacSha256", 16, "HmacSHA512", 64, 256, 0), 0, 100, 32);
   }
 
   /**

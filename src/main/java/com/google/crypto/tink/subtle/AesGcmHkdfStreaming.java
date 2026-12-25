@@ -118,20 +118,30 @@ public final class AesGcmHkdfStreaming extends NonceBasedStreamingAead {
       throw new IllegalStateException(
           new GeneralSecurityException("Cannot use AES-GCM-HKDF streaming in FIPS-mode."));
     }
-    if (ikm.length < 16 || ikm.length < keySizeInBytes) {
-      throw new InvalidAlgorithmParameterException(
-          "ikm too short, must be >= " + Math.max(16, keySizeInBytes));
-    }
-    Validators.validateAesKeySize(keySizeInBytes);
-    if (ciphertextSegmentSize <= firstSegmentOffset + getHeaderLength() + TAG_SIZE_IN_BYTES) {
-      throw new InvalidAlgorithmParameterException("ciphertextSegmentSize too small");
-    }
+    validateParameters(ikm.length, keySizeInBytes, ciphertextSegmentSize, firstSegmentOffset);
     this.ikm = Arrays.copyOf(ikm, ikm.length);
     this.hkdfAlg = hkdfAlg;
     this.keySizeInBytes = keySizeInBytes;
     this.ciphertextSegmentSize = ciphertextSegmentSize;
     this.firstSegmentOffset = firstSegmentOffset;
     this.plaintextSegmentSize = ciphertextSegmentSize - TAG_SIZE_IN_BYTES;
+  }
+
+  private static void validateParameters(
+      int ikmSize, int keySizeInBytes, int ciphertextSegmentSize, int firstSegmentOffset)
+      throws InvalidAlgorithmParameterException {
+    if (ikmSize < 16 || ikmSize < keySizeInBytes) {
+      throw new InvalidAlgorithmParameterException(
+          "ikm too short, must be >= " + Math.max(16, keySizeInBytes));
+    }
+    if (firstSegmentOffset < 0) {
+      throw new InvalidAlgorithmParameterException("firstSegmentOffset must not be negative");
+    }
+    Validators.validateAesKeySize(keySizeInBytes);
+    long headerLength = 1L + keySizeInBytes + NONCE_PREFIX_IN_BYTES;
+    if (ciphertextSegmentSize <= (long) firstSegmentOffset + headerLength + TAG_SIZE_IN_BYTES) {
+      throw new InvalidAlgorithmParameterException("ciphertextSegmentSize too small");
+    }
   }
 
   private AesGcmHkdfStreaming(AesGcmHkdfStreamingKey key)

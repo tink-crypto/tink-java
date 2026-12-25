@@ -36,6 +36,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.security.GeneralSecurityException;
+import java.security.InvalidAlgorithmParameterException;
 import java.util.Arrays;
 import org.junit.BeforeClass;
 import org.junit.Rule;
@@ -270,6 +271,143 @@ public class AesGcmHkdfStreamingTest {
             }
           });
     }
+  }
+
+  @Test
+  public void testConstructor_ciphertextSegmentSizeTooSmall_throws() throws Exception {
+    byte[] ikm16 = Hex.decode("000102030405060708090a0b0c0d0e0f");
+    byte[] ikm32 = Hex.decode("000102030405060708090a0b0c0d0e0f00112233445566778899aabbccddeeff");
+
+    // AES-128: headerLength = 24, tagSize = 16 -> minimum ciphertextSegmentSize is 41 + offset.
+    for (int segmentSize : new int[] {0, 16, 24, 25, 39, 40}) {
+      assertThrows(
+          "Expected failure for AES-128 segmentSize=" + segmentSize,
+          InvalidAlgorithmParameterException.class,
+          () ->
+              new AesGcmHkdfStreaming(
+                  ikm16,
+                  "HmacSha256",
+                  /* keySizeInBytes= */ 16,
+                  /* ciphertextSegmentSize= */ segmentSize,
+                  /* firstSegmentOffset= */ 0));
+    }
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () ->
+            new AesGcmHkdfStreaming(
+                ikm16,
+                "HmacSha256",
+                /* keySizeInBytes= */ 16,
+                /* ciphertextSegmentSize= */ 48,
+                /* firstSegmentOffset= */ 8));
+
+    // Exact minimum valid AES-128 segment sizes round-trip cleanly.
+    StreamingTestUtil.testEncryptDecrypt(
+        new AesGcmHkdfStreaming(ikm16, "HmacSha256", 16, 41, 0), 0, 50, 17);
+    StreamingTestUtil.testEncryptDecrypt(
+        new AesGcmHkdfStreaming(ikm16, "HmacSha256", 16, 49, 8), 8, 50, 17);
+
+    // AES-256: headerLength = 40, tagSize = 16 -> minimum ciphertextSegmentSize is 57 + offset.
+    for (int segmentSize : new int[] {0, 24, 25, 40, 41, 55, 56}) {
+      assertThrows(
+          "Expected failure for AES-256 segmentSize=" + segmentSize,
+          InvalidAlgorithmParameterException.class,
+          () ->
+              new AesGcmHkdfStreaming(
+                  ikm32,
+                  "HmacSha256",
+                  /* keySizeInBytes= */ 32,
+                  /* ciphertextSegmentSize= */ segmentSize,
+                  /* firstSegmentOffset= */ 0));
+    }
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () ->
+            new AesGcmHkdfStreaming(
+                ikm32,
+                "HmacSha256",
+                /* keySizeInBytes= */ 32,
+                /* ciphertextSegmentSize= */ 66,
+                /* firstSegmentOffset= */ 10));
+
+    // Exact minimum valid AES-256 segment sizes round-trip cleanly.
+    StreamingTestUtil.testEncryptDecrypt(
+        new AesGcmHkdfStreaming(ikm32, "HmacSha256", 32, 57, 0), 0, 50, 17);
+    StreamingTestUtil.testEncryptDecrypt(
+        new AesGcmHkdfStreaming(ikm32, "HmacSha256", 32, 67, 10), 10, 50, 17);
+  }
+
+  @Test
+  public void testConstructor_negativeFirstSegmentOffset_throws() throws Exception {
+    byte[] ikm = Hex.decode("000102030405060708090a0b0c0d0e0f");
+    for (int offset : new int[] {-1, -100, Integer.MIN_VALUE}) {
+      assertThrows(
+          InvalidAlgorithmParameterException.class,
+          () ->
+              new AesGcmHkdfStreaming(
+                  ikm,
+                  "HmacSha256",
+                  /* keySizeInBytes= */ 16,
+                  /* ciphertextSegmentSize= */ 4096,
+                  /* firstSegmentOffset= */ offset));
+    }
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () ->
+            new AesGcmHkdfStreaming(
+                ikm,
+                "HmacSha256",
+                /* keySizeInBytes= */ 16,
+                /* ciphertextSegmentSize= */ -10,
+                /* firstSegmentOffset= */ -100));
+  }
+
+  @Test
+  public void testConstructor_firstSegmentOffsetOverflow_throws() throws Exception {
+    byte[] ikm16 = Hex.decode("000102030405060708090a0b0c0d0e0f");
+    byte[] ikm32 = Hex.decode("000102030405060708090a0b0c0d0e0f00112233445566778899aabbccddeeff");
+
+    // firstSegmentOffset + headerLength + TAG_SIZE_IN_BYTES overflows int.
+    for (int segmentSize : new int[] {-1, 0, 64, Integer.MAX_VALUE}) {
+      assertThrows(
+          InvalidAlgorithmParameterException.class,
+          () ->
+              new AesGcmHkdfStreaming(
+                  ikm16,
+                  "HmacSha256",
+                  /* keySizeInBytes= */ 16,
+                  /* ciphertextSegmentSize= */ segmentSize,
+                  /* firstSegmentOffset= */ Integer.MAX_VALUE));
+    }
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () ->
+            new AesGcmHkdfStreaming(
+                ikm16,
+                "HmacSha256",
+                /* keySizeInBytes= */ 16,
+                /* ciphertextSegmentSize= */ Integer.MAX_VALUE,
+                /* firstSegmentOffset= */ Integer.MAX_VALUE - 40));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () ->
+            new AesGcmHkdfStreaming(
+                ikm32,
+                "HmacSha256",
+                /* keySizeInBytes= */ 32,
+                /* ciphertextSegmentSize= */ Integer.MAX_VALUE,
+                /* firstSegmentOffset= */ Integer.MAX_VALUE - 56));
+
+    // Exact maximum valid firstSegmentOffset for AES-128 with Integer.MAX_VALUE segment size.
+    AesGcmHkdfStreaming maxValid =
+        new AesGcmHkdfStreaming(
+            ikm16,
+            "HmacSha256",
+            /* keySizeInBytes= */ 16,
+            /* ciphertextSegmentSize= */ Integer.MAX_VALUE,
+            /* firstSegmentOffset= */ Integer.MAX_VALUE - 41);
+    assertEquals(Integer.MAX_VALUE - 17, maxValid.getCiphertextOffset());
+    assertEquals(Integer.MAX_VALUE - 16, maxValid.getPlaintextSegmentSize());
   }
 
   @BeforeClass
