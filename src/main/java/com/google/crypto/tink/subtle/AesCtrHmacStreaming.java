@@ -147,23 +147,29 @@ public final class AesCtrHmacStreaming extends NonceBasedStreamingAead {
       throw new GeneralSecurityException("Can not use AES-CTR-HMAC streaming in FIPS-mode.");
     }
     this.ikm = key.getInitialKeyMaterial().toByteArray(InsecureSecretKeyAccess.get());
-    String hkdfAlgString = "";
+    String hkdfAlgString;
     if (key.getParameters().getHkdfHashType().equals(HashType.SHA1)) {
       hkdfAlgString = "HmacSha1";
     } else if (key.getParameters().getHkdfHashType().equals(HashType.SHA256)) {
       hkdfAlgString = "HmacSha256";
     } else if (key.getParameters().getHkdfHashType().equals(HashType.SHA512)) {
       hkdfAlgString = "HmacSha512";
+    } else {
+      throw new GeneralSecurityException(
+          "Unknown HKDF algorithm " + key.getParameters().getHkdfHashType());
     }
     this.hkdfAlgo = hkdfAlgString;
     this.keySizeInBytes = key.getParameters().getDerivedKeySizeBytes();
-    String tagAlgString = "";
+    String tagAlgString;
     if (key.getParameters().getHmacHashType().equals(HashType.SHA1)) {
       tagAlgString = "HmacSha1";
     } else if (key.getParameters().getHmacHashType().equals(HashType.SHA256)) {
       tagAlgString = "HmacSha256";
     } else if (key.getParameters().getHmacHashType().equals(HashType.SHA512)) {
       tagAlgString = "HmacSha512";
+    } else {
+      throw new GeneralSecurityException(
+          "Unknown HMAC algorithm " + key.getParameters().getHmacHashType());
     }
     this.tagAlgo = tagAlgString;
     this.tagSizeInBytes = key.getParameters().getHmacTagSizeBytes();
@@ -196,14 +202,26 @@ public final class AesCtrHmacStreaming extends NonceBasedStreamingAead {
     if (tagSizeInBytes < 10) {
       throw new InvalidAlgorithmParameterException("tag size too small " + tagSizeInBytes);
     }
-    if ((tagAlgo.equals("HmacSha1") && tagSizeInBytes > 20)
-        || (tagAlgo.equals("HmacSha256") && tagSizeInBytes > 32)
-        || (tagAlgo.equals("HmacSha512") && tagSizeInBytes > 64)) {
+    int maxTagSizeInBytes;
+    if ("HmacSha1".equalsIgnoreCase(tagAlgo)) {
+      maxTagSizeInBytes = 20;
+    } else if ("HmacSha224".equalsIgnoreCase(tagAlgo)) {
+      maxTagSizeInBytes = 28;
+    } else if ("HmacSha256".equalsIgnoreCase(tagAlgo)) {
+      maxTagSizeInBytes = 32;
+    } else if ("HmacSha384".equalsIgnoreCase(tagAlgo)) {
+      maxTagSizeInBytes = 48;
+    } else if ("HmacSha512".equalsIgnoreCase(tagAlgo)) {
+      maxTagSizeInBytes = 64;
+    } else {
+      throw new InvalidAlgorithmParameterException("unknown tag algorithm " + tagAlgo);
+    }
+    if (tagSizeInBytes > maxTagSizeInBytes) {
       throw new InvalidAlgorithmParameterException("tag size too big");
     }
 
-    int firstPlaintextSegment =
-        ciphertextSegmentSize
+    long firstPlaintextSegment =
+        (long) ciphertextSegmentSize
             - firstSegmentOffset
             - tagSizeInBytes
             - keySizeInBytes
