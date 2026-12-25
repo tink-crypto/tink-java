@@ -17,6 +17,7 @@ package com.google.crypto.tink.subtle.prf;
 
 import static com.google.common.truth.Truth.assertThat;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assume.assumeTrue;
 
 import com.google.crypto.tink.InsecureSecretKeyAccess;
@@ -32,6 +33,8 @@ import com.google.crypto.tink.subtle.Random;
 import com.google.crypto.tink.testing.TestUtil;
 import com.google.crypto.tink.util.Bytes;
 import com.google.crypto.tink.util.SecretBytes;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import org.junit.Test;
 import org.junit.experimental.theories.DataPoints;
@@ -335,5 +338,96 @@ public final class HkdfStreamingPrfTest {
 
     assertThat(streamingPrf.computePrf(t.info).read(result)).isEqualTo(t.expectedResult.length);
     assertThat(result).isEqualTo(t.expectedResult);
+  }
+
+  @Test
+  public void testComputePrf_eofReturnsMinusOne() throws Exception {
+    byte[] ikm = "key01234567890123456".getBytes(UTF_8);
+    byte[] salt = "salt".getBytes(UTF_8);
+    byte[] info = "input".getBytes(UTF_8);
+    HkdfStreamingPrf prf = new HkdfStreamingPrf(HashType.SHA256, ikm, salt);
+    int maxOutputLength = 255 * 32;
+
+    // Drain exact maximum length in one read, then verify both read() and read(byte[], int, int)
+    // return -1 at EOF per the java.io.InputStream contract.
+    InputStream stream = prf.computePrf(info);
+    byte[] all = new byte[maxOutputLength];
+    assertThat(stream.read(all)).isEqualTo(maxOutputLength);
+    assertThat(all).isEqualTo(Hkdf.computeHkdf("HmacSha256", ikm, salt, info, maxOutputLength));
+    assertThat(stream.read(new byte[16])).isEqualTo(-1);
+    assertThat(stream.read(new byte[16], 0, 1)).isEqualTo(-1);
+    assertThat(stream.read()).isEqualTo(-1);
+    // Zero-length read returns 0 even at EOF.
+    assertThat(stream.read(new byte[16], 0, 0)).isEqualTo(0);
+
+    // Verify chunked reading in a standard EOF loop terminates cleanly without looping forever.
+    InputStream chunkedStream = prf.computePrf(info);
+    ByteArrayOutputStream collected = new ByteArrayOutputStream();
+    byte[] chunk = new byte[1000];
+    int iterations = 0;
+    while (iterations < 32) {
+      int bytesRead = chunkedStream.read(chunk);
+      if (bytesRead == -1) {
+        break;
+      }
+      assertThat(bytesRead).isGreaterThan(0);
+      collected.write(chunk, 0, bytesRead);
+      iterations++;
+    }
+    assertThat(collected.toByteArray()).isEqualTo(all);
+    assertThat(chunkedStream.read()).isEqualTo(-1);
+  }
+
+  @Test
+  public void testComputePrf_readValidatesBufferArguments() throws Exception {
+    HkdfStreamingPrf prf =
+        new HkdfStreamingPrf(
+            HashType.SHA256, "key0123456".getBytes(UTF_8), "salt".getBytes(UTF_8));
+    InputStream stream = prf.computePrf("input".getBytes(UTF_8));
+    byte[] buf = new byte[16];
+
+    assertThrows(NullPointerException.class, () -> stream.read(null, 0, 1));
+    assertThrows(IndexOutOfBoundsException.class, () -> stream.read(buf, -1, 1));
+    assertThrows(IndexOutOfBoundsException.class, () -> stream.read(buf, 0, -1));
+    assertThrows(IndexOutOfBoundsException.class, () -> stream.read(buf, buf.length + 1, 0));
+    assertThrows(IndexOutOfBoundsException.class, () -> stream.read(buf, 1, buf.length));
+    assertThrows(IndexOutOfBoundsException.class, () -> stream.read(buf, Integer.MAX_VALUE, 1));
+    assertThat(stream.read(buf, 0, 0)).isEqualTo(0);
+
+    // Invalid arguments must not have corrupted or advanced the stream.
+    byte[] actual = new byte[16];
+    assertThat(stream.read(actual)).isEqualTo(16);
+    assertThat(actual)
+        .isEqualTo(
+            Hkdf.computeHkdf(
+                "HmacSha256",
+                "key0123456".getBytes(UTF_8),
+                "salt".getBytes(UTF_8),
+                "input".getBytes(UTF_8),
+                16));
+  }
+
+  @Test
+  public void testComputePrf_nullSaltMatchesEmptySalt() throws Exception {
+    byte[] ikm = Random.randBytes(32);
+    byte[] info = Random.randBytes(24);
+    HkdfStreamingPrf prfNullSalt = new HkdfStreamingPrf(HashType.SHA256, ikm, null);
+    HkdfStreamingPrf prfEmptySalt = new HkdfStreamingPrf(HashType.SHA256, ikm, new byte[0]);
+
+    byte[] outNull = new byte[64];
+    byte[] outEmpty = new byte[64];
+    assertThat(prfNullSalt.computePrf(info).read(outNull)).isEqualTo(64);
+    assertThat(prfEmptySalt.computePrf(info).read(outEmpty)).isEqualTo(64);
+    assertThat(outNull).isEqualTo(outEmpty);
+    assertThat(outNull).isEqualTo(Hkdf.computeHkdf("HmacSha256", ikm, null, info, 64));
+  }
+
+  @Test
+  public void testComputePrf_nullHashTypeThrowsIoException() throws Exception {
+    HkdfStreamingPrf prf =
+        new HkdfStreamingPrf(null, "key0123456".getBytes(UTF_8), "salt".getBytes(UTF_8));
+    InputStream stream = prf.computePrf("input".getBytes(UTF_8));
+
+    assertThrows(IOException.class, () -> stream.read(new byte[16]));
   }
 }

@@ -52,6 +52,41 @@ public class HkdfTest {
         () -> Hkdf.computeHkdf("HmacSha256", new byte[0], new byte[0], new byte[0], 32 * 256));
   }
 
+  @Test
+  public void testNegativeSize_throwsGeneralSecurityException() throws Exception {
+    byte[] ikm = Random.randBytes(20);
+    byte[] salt = Random.randBytes(20);
+    byte[] info = Random.randBytes(20);
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> Hkdf.computeHkdf("HmacSha256", ikm, salt, info, -1));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> Hkdf.computeHkdf("HmacSha256", ikm, salt, info, -100));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> Hkdf.computeHkdf("HmacSha256", ikm, salt, info, Integer.MIN_VALUE));
+  }
+
+  @Test
+  public void testBoundarySizes() throws Exception {
+    byte[] ikm = Random.randBytes(20);
+    byte[] salt = Random.randBytes(20);
+    byte[] info = Random.randBytes(20);
+
+    byte[] empty = Hkdf.computeHkdf("HmacSha256", ikm, salt, info, 0);
+    assertEquals(0, empty.length);
+
+    int maxSha256Size = 255 * 32;
+    byte[] maxOutput = Hkdf.computeHkdf("HmacSha256", ikm, salt, info, maxSha256Size);
+    assertEquals(maxSha256Size, maxOutput.length);
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> Hkdf.computeHkdf("HmacSha256", ikm, salt, info, maxSha256Size + 1));
+  }
+
   /**
    * Tests the implementation against the test vectors from RFC 5869.
    */

@@ -41,13 +41,16 @@ public final class Hkdf {
    *     255.DigestSize, where DigestSize is the size of the underlying HMAC.
    * @return size pseudorandom bytes.
    * @throws GeneralSecurityException if the {@code macAlgorithm} is not supported or if {@code
-   *     size} is too large or if {@code salt} is not a valid key for macAlgorithm (which should not
-   *     happen since HMAC allows key sizes up to 2^64).
+   *     size} is negative or too large or if {@code salt} is not a valid key for macAlgorithm
+   *     (which should not happen since HMAC allows key sizes up to 2^64).
    */
   public static byte[] computeHkdf(
       String macAlgorithm, final byte[] ikm, final byte[] salt, final byte[] info, int size)
       throws GeneralSecurityException {
     Mac mac = EngineFactory.MAC.getInstance(macAlgorithm);
+    if (size < 0) {
+      throw new GeneralSecurityException("size must not be negative");
+    }
     if (size > 255 * mac.getMacLength()) {
       throw new GeneralSecurityException("size too large");
     }
@@ -59,6 +62,9 @@ public final class Hkdf {
       mac.init(new SecretKeySpec(salt, macAlgorithm));
     }
     byte[] prk = mac.doFinal(ikm);
+    if (size == 0) {
+      return new byte[0];
+    }
     byte[] result = new byte[size];
     int ctr = 1;
     int pos = 0;
