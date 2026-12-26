@@ -521,4 +521,35 @@ public final class EcdsaAsn1UtilTest {
             EcdsaAsn1Util.sec1EcKeyToEcdsaPrivateKey(
                 sec1InvalidPubKey, pubKey.getParameters(), InsecureSecretKeyAccess.get()));
   }
+
+  @Test
+  public void sec1EcKeyToEcdsaPrivateKey_overflowingPrivateKeyLength_throws() throws Exception {
+    EcdsaPublicKey pubKey = createHardcodedP256PublicKey();
+    // SEQUENCE { INTEGER 1, OCTET STRING with 4-byte length 0x7fffffff }.
+    byte[] malformedSec1 = Hex.decode("300902010104847fffffff");
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            EcdsaAsn1Util.sec1EcKeyToEcdsaPrivateKey(
+                malformedSec1, pubKey.getParameters(), InsecureSecretKeyAccess.get()));
+  }
+
+  @Test
+  public void sec1EcKeyToEcdsaPrivateKey_overflowingPubKeyLength_throws() throws Exception {
+    EcdsaPublicKey pubKey = createHardcodedP256PublicKey();
+    // SEQUENCE { INTEGER 1, valid 32-byte privateKey, [1] { BIT STRING len=0x7fffffff } }.
+    byte[] malformedSec1 =
+        Hex.decode(
+            "302f"
+                + "020101"
+                + "0420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
+                + "a10803847fffffff0004");
+
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            EcdsaAsn1Util.sec1EcKeyToEcdsaPrivateKey(
+                malformedSec1, pubKey.getParameters(), InsecureSecretKeyAccess.get()));
+  }
 }

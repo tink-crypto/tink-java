@@ -17,11 +17,14 @@
 package com.google.crypto.tink.internal;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 
 import com.google.crypto.tink.subtle.Hex;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -95,5 +98,30 @@ public final class Asn1EncodingUtilTest {
     assertThat(Arrays.copyOf(encodedLong, 4))
         .isEqualTo(new byte[] {0x03, (byte) 0x81, (byte) 0x80, 0x00});
     assertThat(Arrays.copyOfRange(encodedLong, 4, encodedLong.length)).isEqualTo(longInput);
+  }
+
+  @Test
+  public void createSequence_totalLengthOverflowsToNegative_throwsIllegalArgumentException() {
+    // 32769 * 65536 = 2,147,549,184 > Integer.MAX_VALUE (wraps to -2,147,418,112).
+    List<byte[]> elements = Collections.nCopies(32769, new byte[65536]);
+
+    assertThrows(IllegalArgumentException.class, () -> Asn1EncodingUtil.createSequence(elements));
+  }
+
+  @Test
+  public void createSequence_totalLengthWrapsToZero_throwsIllegalArgumentException() {
+    // 65536 * 65536 = 2^32 (wraps to 0 in 32-bit signed int).
+    List<byte[]> elements = Collections.nCopies(65536, new byte[65536]);
+
+    assertThrows(IllegalArgumentException.class, () -> Asn1EncodingUtil.createSequence(elements));
+  }
+
+  @Test
+  public void createSequence_headerPlusTotalLengthOverflows_throwsIllegalArgumentException() {
+    // 32767 * 65536 + 65535 = Integer.MAX_VALUE; adding tag + length bytes overflows int.
+    List<byte[]> elements = new ArrayList<>(Collections.nCopies(32767, new byte[65536]));
+    elements.add(new byte[65535]);
+
+    assertThrows(IllegalArgumentException.class, () -> Asn1EncodingUtil.createSequence(elements));
   }
 }

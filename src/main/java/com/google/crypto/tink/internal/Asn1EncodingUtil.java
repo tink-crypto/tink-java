@@ -24,11 +24,19 @@ public final class Asn1EncodingUtil {
 
   private Asn1EncodingUtil() {}
 
+  private static int checkedAdd(int a, int b) {
+    if (a < 0 || b < 0 || a > Integer.MAX_VALUE - b) {
+      throw new IllegalArgumentException("ASN.1 encoded length exceeds Integer.MAX_VALUE");
+    }
+    return a + b;
+  }
+
   /** ASN.1 encodes a BigInteger as an INTEGER. */
   public static byte[] createInteger(BigInteger val) {
     byte[] bytes = val.toByteArray();
     byte[] lengthField = createLength(bytes.length);
-    byte[] result = new byte[1 + lengthField.length + bytes.length];
+    int resultLength = checkedAdd(checkedAdd(1, lengthField.length), bytes.length);
+    byte[] result = new byte[resultLength];
 
     result[0] = Asn1TagConstants.TAG_INTEGER;
     System.arraycopy(lengthField, 0, result, 1, lengthField.length);
@@ -37,6 +45,9 @@ public final class Asn1EncodingUtil {
   }
 
   private static byte[] createLength(int length) {
+    if (length < 0) {
+      throw new IllegalArgumentException("Length must be non-negative: " + length);
+    }
     if (length <= 127) {
       return new byte[] {(byte) length};
     }
@@ -61,10 +72,11 @@ public final class Asn1EncodingUtil {
   public static byte[] createSequence(List<byte[]> elements) {
     int totalLength = 0;
     for (byte[] el : elements) {
-      totalLength += el.length;
+      totalLength = checkedAdd(totalLength, el.length);
     }
     byte[] lengthField = createLength(totalLength);
-    byte[] result = new byte[1 + lengthField.length + totalLength];
+    int resultLength = checkedAdd(checkedAdd(1, lengthField.length), totalLength);
+    byte[] result = new byte[resultLength];
 
     result[0] = Asn1TagConstants.TAG_SEQUENCE;
     System.arraycopy(lengthField, 0, result, 1, lengthField.length);
@@ -79,7 +91,8 @@ public final class Asn1EncodingUtil {
   /** ASN.1 encodes a byte array as an OCTET STRING. */
   public static byte[] createOctetString(byte[] value) {
     byte[] lengthField = createLength(value.length);
-    byte[] result = new byte[1 + lengthField.length + value.length];
+    int resultLength = checkedAdd(checkedAdd(1, lengthField.length), value.length);
+    byte[] result = new byte[resultLength];
     result[0] = Asn1TagConstants.TAG_OCTET_STRING;
     System.arraycopy(lengthField, 0, result, 1, lengthField.length);
     System.arraycopy(value, 0, result, 1 + lengthField.length, value.length);
@@ -89,8 +102,10 @@ public final class Asn1EncodingUtil {
   /** ASN.1 encodes a byte array as a BIT STRING with zero unused bits. */
   public static byte[] createBitString(byte[] value) {
     // The first content octet is the number of unused bits in the last octet, which is 0 here.
-    byte[] lengthField = createLength(1 + value.length);
-    byte[] result = new byte[1 + lengthField.length + 1 + value.length];
+    int contentLength = checkedAdd(1, value.length);
+    byte[] lengthField = createLength(contentLength);
+    int resultLength = checkedAdd(checkedAdd(1, lengthField.length), contentLength);
+    byte[] result = new byte[resultLength];
     result[0] = Asn1TagConstants.TAG_BIT_STRING;
     System.arraycopy(lengthField, 0, result, 1, lengthField.length);
     result[1 + lengthField.length] = 0;
