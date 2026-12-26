@@ -579,6 +579,21 @@ java_test(
 )
 
 java_test(
+    name = "StreamingAeadSeekableDecryptingChannelTest",
+    size = "small",
+    srcs = ["StreamingAeadSeekableDecryptingChannelTest.java"],
+    deps = [
+        "//src/main/java/com/google/crypto/tink/config:tink_fips",
+        "//src/main/java/com/google/crypto/tink/subtle:aes_gcm_hkdf_streaming",
+        "//src/main/java/com/google/crypto/tink/subtle:hex",
+        "//src/main/java/com/google/crypto/tink/subtle:nonce_based_streaming_aead_cluster",
+        "//src/main/java/com/google/crypto/tink/testing:streaming_test_util",
+        "@maven//:com_google_truth_truth",
+        "@maven//:junit_junit",
+    ],
+)
+
+java_test(
     name = "ChaCha20Test",
     size = "small",
     srcs = ["ChaCha20Test.java"],

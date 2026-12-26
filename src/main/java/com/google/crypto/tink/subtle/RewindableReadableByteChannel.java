@@ -63,6 +63,10 @@ public final class RewindableReadableByteChannel implements ReadableByteChannel 
    */
   public synchronized void disableRewinding() {
     this.canRewind = false;
+    if (buffer == null || !buffer.hasRemaining()) {
+      buffer = null;
+      directRead = true;
+    }
   }
 
   /**
@@ -85,7 +89,9 @@ public final class RewindableReadableByteChannel implements ReadableByteChannel 
   private synchronized void setBufferLimit(int newLimit) {
     if (buffer.capacity() < newLimit) {
       int pos = buffer.position();
-      int newBufferCapacity = max(2 * buffer.capacity(), newLimit);
+      int doubledCapacity =
+          (buffer.capacity() > Integer.MAX_VALUE / 2) ? Integer.MAX_VALUE : 2 * buffer.capacity();
+      int newBufferCapacity = max(doubledCapacity, newLimit);
       ByteBuffer newBuffer = ByteBuffer.allocate(newBufferCapacity);
       buffer.rewind();
       newBuffer.put(buffer);
@@ -109,11 +115,13 @@ public final class RewindableReadableByteChannel implements ReadableByteChannel 
         directRead = true;
         return baseChannel.read(dst);
       }
-      buffer = ByteBuffer.allocate(bytesToReadCount);
-      int baseReadResult = baseChannel.read(buffer);
-      // put buffer in draining mode
-      buffer.flip();
+      ByteBuffer newBuffer = ByteBuffer.allocate(bytesToReadCount);
+      int baseReadResult = baseChannel.read(newBuffer);
+      // Put newBuffer in draining mode before publishing it to this.buffer so that an exception
+      // from baseChannel.read cannot leave this.buffer in filling mode with uninitialized zeroes.
+      newBuffer.flip();
       if (baseReadResult > 0) {
+        buffer = newBuffer;
         dst.put(buffer);
       }
       return baseReadResult;
@@ -141,11 +149,23 @@ public final class RewindableReadableByteChannel implements ReadableByteChannel 
     // buffer is in draining mode.
     int currentReadPos = buffer.position();
     int contentLimit = buffer.limit();
-    // Put the buffer into into filling mode by hand. The filling should start right after the
+    if (stillToReadCount > Integer.MAX_VALUE - contentLimit) {
+      throw new IOException("Buffer size limit exceeded");
+    }
+    // Put the buffer into filling mode by hand. The filling should start right after the
     // current limit, and at most stillToReadCount bytes should be written.
     setBufferLimit(contentLimit + stillToReadCount);
     buffer.position(contentLimit);
-    int baseReadResult = baseChannel.read(buffer);
+    int baseReadResult;
+    try {
+      baseReadResult = baseChannel.read(buffer);
+    } catch (IOException | RuntimeException e) {
+      // Restore draining mode with the previously buffered data intact so subsequent reads or
+      // rewinds cannot observe uninitialized zero bytes from the expanded buffer.
+      buffer.limit(contentLimit);
+      buffer.position(currentReadPos);
+      throw e;
+    }
     // Put buffer in draining mode.
     buffer.flip();
     buffer.position(currentReadPos); // restore reading position.
@@ -165,6 +185,7 @@ public final class RewindableReadableByteChannel implements ReadableByteChannel 
   public synchronized void close() throws IOException {
     canRewind = false;
     directRead = true;
+    buffer = null;
     baseChannel.close();
   }
 

@@ -75,25 +75,40 @@ class StreamingAeadSeekableDecryptingChannel implements SeekableByteChannel {
     currentSegmentNr = -1;
     isCurrentSegmentDecrypted = false;
     ciphertextChannelSize = ciphertextChannel.size();
+    if (ciphertextChannelSize < 0) {
+      throw new IOException("Invalid ciphertext size");
+    }
     aad = Arrays.copyOf(associatedData, associatedData.length);
     isopen = ciphertextChannel.isOpen();
-    int  fullSegments = (int) (ciphertextChannelSize / ciphertextSegmentSize);
+    long fullSegments = ciphertextChannelSize / ciphertextSegmentSize;
     int remainder = (int) (ciphertextChannelSize % ciphertextSegmentSize);
     int ciphertextOverhead = streamAead.getCiphertextOverhead();
+    long totalSegments;
     if (remainder > 0) {
-      numberOfSegments = fullSegments + 1;
+      totalSegments = fullSegments + 1;
       if (remainder < ciphertextOverhead) {
         throw new IOException("Invalid ciphertext size");
       }
       lastCiphertextSegmentSize = remainder;
     } else {
-      numberOfSegments = fullSegments;
+      totalSegments = fullSegments;
       lastCiphertextSegmentSize = ciphertextSegmentSize;
     }
+    if (totalSegments <= 0) {
+      throw new IOException("Ciphertext is too short");
+    }
+    if (totalSegments > Integer.MAX_VALUE) {
+      throw new IOException("Ciphertext is too large");
+    }
+    numberOfSegments = (int) totalSegments;
     ciphertextOffset = streamAead.getCiphertextOffset();
     firstSegmentOffset = ciphertextOffset - streamAead.getHeaderLength();
     if (firstSegmentOffset < 0) {
       throw new IOException("Invalid ciphertext offset or header length");
+    }
+    if (ciphertextOverhead > ciphertextSegmentSize
+        || ciphertextOffset > ciphertextSegmentSize - ciphertextOverhead) {
+      throw new IOException("Invalid ciphertext offset or segment size");
     }
     long overhead = (long) numberOfSegments * ciphertextOverhead + ciphertextOffset;
     if (overhead > ciphertextChannelSize) {
@@ -155,6 +170,9 @@ class StreamingAeadSeekableDecryptingChannel implements SeekableByteChannel {
   @CanIgnoreReturnValue
   @Override
   public synchronized SeekableByteChannel position(long newPosition) {
+    if (newPosition < 0) {
+      throw new IllegalArgumentException("Position must be non-negative");
+    }
     plaintextPosition = newPosition;
     return this;
   }
@@ -169,7 +187,7 @@ class StreamingAeadSeekableDecryptingChannel implements SeekableByteChannel {
    *     the key derivation.
    */
   private boolean tryReadHeader() throws IOException {
-    ciphertextChannel.position(header.position() + firstSegmentOffset);
+    ciphertextChannel.position((long) header.position() + firstSegmentOffset);
     int headerSize = header.remaining();
     int numBytesRead = ciphertextChannel.read(header);
     if (numBytesRead == -1) {
@@ -193,7 +211,7 @@ class StreamingAeadSeekableDecryptingChannel implements SeekableByteChannel {
         decrypter.init(header, aad);
         headerRead = true;
       } catch (GeneralSecurityException ex) {
-        // TODO(bleichen): Define the state of this.
+        header.clear();
         throw new IOException(ex);
       }
       return true;
@@ -241,12 +259,20 @@ class StreamingAeadSeekableDecryptingChannel implements SeekableByteChannel {
     }
     if (ciphertextSegment.remaining() > 0) {
       int remainingDataBeforeRead = ciphertextSegment.remaining();
-      int numBytesRead = ciphertextChannel.read(ciphertextSegment);
+      int numBytesRead;
+      try {
+        numBytesRead = ciphertextChannel.read(ciphertextSegment);
+      } catch (IOException | RuntimeException ex) {
+        currentSegmentNr = -1;
+        throw ex;
+      }
       if (numBytesRead == -1) {
+        currentSegmentNr = -1;
         throw new IOException(
             "Unexpected end-of-stream: ciphertextChannel.read(ciphertextSegment) returned -1");
       }
       if (numBytesRead != remainingDataBeforeRead - ciphertextSegment.remaining()) {
+        currentSegmentNr = -1;
         throw new IOException(
             "Unexpected return value from ciphertextChannel.read(ciphertextSegment)."
                 + " remainingDataBeforeRead = "
@@ -304,7 +330,7 @@ class StreamingAeadSeekableDecryptingChannel implements SeekableByteChannel {
 
   @Override
   public synchronized int read(ByteBuffer dst) throws IOException {
-    if (!isopen) {
+    if (!isOpen()) {
       throw new ClosedChannelException();
     }
     if (!headerRead) {
@@ -366,6 +392,12 @@ class StreamingAeadSeekableDecryptingChannel implements SeekableByteChannel {
   }
 
   public synchronized long verifiedSize() throws IOException {
+    if (!isOpen()) {
+      throw new ClosedChannelException();
+    }
+    if (!headerRead && !tryReadHeader()) {
+      throw new IOException("could not verify the size");
+    }
     if (tryLoadSegment(numberOfSegments - 1)) {
       return plaintextSize;
     } else {
@@ -391,6 +423,6 @@ class StreamingAeadSeekableDecryptingChannel implements SeekableByteChannel {
 
   @Override
   public synchronized boolean isOpen() {
-    return isopen;
+    return isopen && ciphertextChannel.isOpen();
   }
 }

@@ -20,6 +20,7 @@ import com.google.crypto.tink.StreamingAead;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.NonWritableChannelException;
 import java.nio.channels.SeekableByteChannel;
 import java.security.GeneralSecurityException;
@@ -69,10 +70,10 @@ final class SeekableByteChannelDecrypter implements SeekableByteChannel {
       this.remainingPrimitives.add(primitive);
     }
     this.ciphertextChannel = ciphertextChannel;
-    // In phase 1) and 2), cachedPosition is always equal to the last position value set.
-    // In phase 2), attemptingChannel always has its position set to cachedPosition.
+    // In phase 1) and 2), cachedPosition is always equal to the last position value set (0
+    // initially). In phase 2), attemptingChannel always has its position set to cachedPosition.
     // In phase 3), cachedPosition is not needed.
-    this.cachedPosition = -1;
+    this.cachedPosition = 0;
     this.startingPosition = ciphertextChannel.position();
     this.associatedData = associatedData.clone();
   }
@@ -85,11 +86,13 @@ final class SeekableByteChannelDecrypter implements SeekableByteChannel {
       try {
         SeekableByteChannel decChannel =
             streamingAead.newSeekableDecryptingChannel(ciphertextChannel, associatedData);
-        if (cachedPosition >= 0) { // Caller already set new position.
+        if (cachedPosition > 0) { // Caller already set new position.
           decChannel.position(cachedPosition);
         }
         return decChannel;
-      } catch (GeneralSecurityException e) {
+      } catch (ClosedChannelException e) {
+        throw e;
+      } catch (GeneralSecurityException | IOException e) {
         // Try another primitive.
       }
     }
@@ -99,6 +102,9 @@ final class SeekableByteChannelDecrypter implements SeekableByteChannel {
   @Override
   @GuardedBy("this")
   public synchronized int read(ByteBuffer dst) throws IOException {
+    if (!isOpen()) {
+      throw new ClosedChannelException();
+    }
     if (dst.remaining() == 0) {
       return 0;
     }
@@ -120,6 +126,8 @@ final class SeekableByteChannelDecrypter implements SeekableByteChannel {
           matchingChannel = attemptingChannel;
           attemptingChannel = null;
           return retValue;
+        } catch (ClosedChannelException e) {
+          throw e;
         } catch (IOException e) {
           // Try another key.
           // IOException is thrown e.g. when MAC is incorrect, but also in case
@@ -134,12 +142,12 @@ final class SeekableByteChannelDecrypter implements SeekableByteChannel {
   @Override
   @GuardedBy("this")
   public synchronized SeekableByteChannel position(long newPosition) throws IOException {
+    if (newPosition < 0) {
+      throw new IllegalArgumentException("Position must be non-negative");
+    }
     if (matchingChannel != null) {
       matchingChannel.position(newPosition);
     } else {
-      if (newPosition < 0) {
-        throw new IllegalArgumentException("Position must be non-negative");
-      }
       cachedPosition = newPosition;
       if (attemptingChannel != null) {
         attemptingChannel.position(cachedPosition);
@@ -181,7 +189,15 @@ final class SeekableByteChannelDecrypter implements SeekableByteChannel {
   @Override
   @GuardedBy("this")
   public synchronized void close() throws IOException {
-    ciphertextChannel.close();
+    try {
+      if (matchingChannel != null) {
+        matchingChannel.close();
+      } else if (attemptingChannel != null) {
+        attemptingChannel.close();
+      }
+    } finally {
+      ciphertextChannel.close();
+    }
   }
 
 
