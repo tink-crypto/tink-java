@@ -16,6 +16,8 @@
 
 package com.google.crypto.tink.streamingaead.internal;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 
@@ -45,6 +47,7 @@ import com.google.crypto.tink.util.SecretBytes;
 import com.google.protobuf.ByteString;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.SeekableByteChannel;
 import java.security.GeneralSecurityException;
 import org.junit.Test;
@@ -444,6 +447,209 @@ public class WrappedStreamingAeadTest {
             new StreamingTestUtil.SeekableByteBufferChannel(craftedCiphertext), new byte[0])) {
       assertThrows(IOException.class, () -> channel.read(ByteBuffer.allocate(16)));
     }
+  }
+
+  @Test
+  public void seekableDecrypt_keyRotationShorterThanPrimaryMinimum_fallsBackToSecondaryKey()
+      throws Exception {
+    // Primary key requires 40B header + 32B tag = 72B minimum ciphertext.
+    AesCtrHmacStreamingParameters primaryParams =
+        AesCtrHmacStreamingParameters.builder()
+            .setKeySizeBytes(32)
+            .setDerivedKeySizeBytes(32)
+            .setHkdfHashType(AesCtrHmacStreamingParameters.HashType.SHA256)
+            .setHmacHashType(AesCtrHmacStreamingParameters.HashType.SHA256)
+            .setHmacTagSizeBytes(32)
+            .setCiphertextSegmentSizeBytes(4096)
+            .build();
+    AesCtrHmacStreamingKey primaryKey =
+        AesCtrHmacStreamingKey.create(
+            primaryParams,
+            SecretBytes.copyFrom(
+                Hex.decode("abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"),
+                InsecureSecretKeyAccess.get()));
+    // Secondary key requires 24B header + 16B tag = 40B minimum ciphertext.
+    AesGcmHkdfStreamingParameters secondaryParams =
+        AesGcmHkdfStreamingParameters.builder()
+            .setKeySizeBytes(16)
+            .setDerivedAesGcmKeySizeBytes(16)
+            .setHkdfHashType(AesGcmHkdfStreamingParameters.HashType.SHA256)
+            .setCiphertextSegmentSizeBytes(4096)
+            .build();
+    AesGcmHkdfStreamingKey secondaryKey =
+        AesGcmHkdfStreamingKey.create(
+            secondaryParams,
+            SecretBytes.copyFrom(
+                Hex.decode("000102030405060708090a0b0c0d0e0f"), InsecureSecretKeyAccess.get()));
+
+    StreamingAead secondaryAead =
+        WrappedStreamingAead.wrap(
+            KeysetHandle.newBuilder()
+                .addEntry(KeysetHandle.importKey(secondaryKey).withFixedId(2).makePrimary())
+                .build(),
+            WrappedStreamingAeadTest::primitiveFactory);
+    StreamingAead multiKeyAead =
+        WrappedStreamingAead.wrap(
+            KeysetHandle.newBuilder()
+                .addEntry(KeysetHandle.importKey(primaryKey).withFixedId(1).makePrimary())
+                .addEntry(KeysetHandle.importKey(secondaryKey).withFixedId(2))
+                .build(),
+            WrappedStreamingAeadTest::primitiveFactory);
+
+    byte[] plaintext = "hello".getBytes(UTF_8);
+    byte[] aad = "aad".getBytes(UTF_8);
+    // 24 + 5 + 16 = 45 bytes (< 72 bytes required by primary key).
+    byte[] ciphertext =
+        StreamingTestUtil.encryptWithChannel(
+            secondaryAead, plaintext, aad, /* firstSegmentOffset= */ 0);
+
+    try (SeekableByteChannel channel =
+        multiKeyAead.newSeekableDecryptingChannel(
+            new StreamingTestUtil.SeekableByteBufferChannel(ciphertext), aad)) {
+      ByteBuffer out = ByteBuffer.allocate(plaintext.length);
+      assertEquals(plaintext.length, channel.read(out));
+      assertArrayEquals(plaintext, out.array());
+    }
+  }
+
+  @Test
+  public void seekableDecrypt_keyRotationInvalidRemainderForPrimary_fallsBackToSecondaryKey()
+      throws Exception {
+    // Primary key has 64B segments (overhead 16B); secondary key has 4096B segments.
+    AesGcmHkdfStreamingParameters primaryParams =
+        AesGcmHkdfStreamingParameters.builder()
+            .setKeySizeBytes(16)
+            .setDerivedAesGcmKeySizeBytes(16)
+            .setHkdfHashType(AesGcmHkdfStreamingParameters.HashType.SHA256)
+            .setCiphertextSegmentSizeBytes(64)
+            .build();
+    AesGcmHkdfStreamingKey primaryKey =
+        AesGcmHkdfStreamingKey.create(
+            primaryParams,
+            SecretBytes.copyFrom(
+                Hex.decode("000102030405060708090a0b0c0d0e0f"), InsecureSecretKeyAccess.get()));
+    AesGcmHkdfStreamingParameters secondaryParams =
+        AesGcmHkdfStreamingParameters.builder()
+            .setKeySizeBytes(16)
+            .setDerivedAesGcmKeySizeBytes(16)
+            .setHkdfHashType(AesGcmHkdfStreamingParameters.HashType.SHA256)
+            .setCiphertextSegmentSizeBytes(4096)
+            .build();
+    AesGcmHkdfStreamingKey secondaryKey =
+        AesGcmHkdfStreamingKey.create(
+            secondaryParams,
+            SecretBytes.copyFrom(
+                Hex.decode("f0e0d0c0b0a090807060504030201000"), InsecureSecretKeyAccess.get()));
+
+    StreamingAead secondaryAead =
+        WrappedStreamingAead.wrap(
+            KeysetHandle.newBuilder()
+                .addEntry(KeysetHandle.importKey(secondaryKey).withFixedId(2).makePrimary())
+                .build(),
+            WrappedStreamingAeadTest::primitiveFactory);
+    StreamingAead multiKeyAead =
+        WrappedStreamingAead.wrap(
+            KeysetHandle.newBuilder()
+                .addEntry(KeysetHandle.importKey(primaryKey).withFixedId(1).makePrimary())
+                .addEntry(KeysetHandle.importKey(secondaryKey).withFixedId(2))
+                .build(),
+            WrappedStreamingAeadTest::primitiveFactory);
+
+    // 24B header + 30B plaintext + 16B tag = 70B. 70 % 64 = 6 < 16B overhead for primary key.
+    byte[] plaintext = StreamingTestUtil.generatePlaintext(30);
+    byte[] aad = "aad".getBytes(UTF_8);
+    byte[] ciphertext =
+        StreamingTestUtil.encryptWithChannel(
+            secondaryAead, plaintext, aad, /* firstSegmentOffset= */ 0);
+
+    try (SeekableByteChannel channel =
+        multiKeyAead.newSeekableDecryptingChannel(
+            new StreamingTestUtil.SeekableByteBufferChannel(ciphertext), aad)) {
+      ByteBuffer out = ByteBuffer.allocate(plaintext.length);
+      assertEquals(plaintext.length, channel.read(out));
+      assertArrayEquals(plaintext, out.array());
+    }
+  }
+
+  @Test
+  public void seekableDecrypt_initialPositionIsZeroAndNegativePositionRejected() throws Exception {
+    AesGcmHkdfStreamingParameters params =
+        AesGcmHkdfStreamingParameters.builder()
+            .setKeySizeBytes(16)
+            .setDerivedAesGcmKeySizeBytes(16)
+            .setHkdfHashType(AesGcmHkdfStreamingParameters.HashType.SHA256)
+            .setCiphertextSegmentSizeBytes(256)
+            .build();
+    AesGcmHkdfStreamingKey key =
+        AesGcmHkdfStreamingKey.create(
+            params,
+            SecretBytes.copyFrom(
+                Hex.decode("000102030405060708090a0b0c0d0e0f"), InsecureSecretKeyAccess.get()));
+    StreamingAead streamingAead =
+        WrappedStreamingAead.wrap(
+            KeysetHandle.newBuilder()
+                .addEntry(KeysetHandle.importKey(key).withFixedId(1).makePrimary())
+                .build(),
+            WrappedStreamingAeadTest::primitiveFactory);
+
+    byte[] plaintext = StreamingTestUtil.generatePlaintext(100);
+    byte[] aad = "aad".getBytes(UTF_8);
+    byte[] ciphertext =
+        StreamingTestUtil.encryptWithChannel(
+            streamingAead, plaintext, aad, /* firstSegmentOffset= */ 0);
+
+    try (SeekableByteChannel channel =
+        streamingAead.newSeekableDecryptingChannel(
+            new StreamingTestUtil.SeekableByteBufferChannel(ciphertext), aad)) {
+      // Initial position must be 0 (not -1), and negative positions must be rejected both before
+      // and after matching the key.
+      assertEquals(0L, channel.position());
+      assertThrows(IllegalArgumentException.class, () -> channel.position(-1));
+
+      ByteBuffer firstTen = ByteBuffer.allocate(10);
+      assertEquals(10, channel.read(firstTen));
+      assertEquals(10L, channel.position());
+      assertThrows(IllegalArgumentException.class, () -> channel.position(-1));
+      assertEquals(10L, channel.position());
+    }
+  }
+
+  @Test
+  public void seekableDecrypt_closePreventsReadingCachedPlaintext() throws Exception {
+    AesGcmHkdfStreamingParameters params =
+        AesGcmHkdfStreamingParameters.builder()
+            .setKeySizeBytes(16)
+            .setDerivedAesGcmKeySizeBytes(16)
+            .setHkdfHashType(AesGcmHkdfStreamingParameters.HashType.SHA256)
+            .setCiphertextSegmentSizeBytes(256)
+            .build();
+    AesGcmHkdfStreamingKey key =
+        AesGcmHkdfStreamingKey.create(
+            params,
+            SecretBytes.copyFrom(
+                Hex.decode("000102030405060708090a0b0c0d0e0f"), InsecureSecretKeyAccess.get()));
+    StreamingAead streamingAead =
+        WrappedStreamingAead.wrap(
+            KeysetHandle.newBuilder()
+                .addEntry(KeysetHandle.importKey(key).withFixedId(1).makePrimary())
+                .build(),
+            WrappedStreamingAeadTest::primitiveFactory);
+
+    byte[] plaintext = StreamingTestUtil.generatePlaintext(100);
+    byte[] aad = "aad".getBytes(UTF_8);
+    byte[] ciphertext =
+        StreamingTestUtil.encryptWithChannel(
+            streamingAead, plaintext, aad, /* firstSegmentOffset= */ 0);
+
+    SeekableByteChannel channel =
+        streamingAead.newSeekableDecryptingChannel(
+            new StreamingTestUtil.SeekableByteBufferChannel(ciphertext), aad);
+    ByteBuffer firstTen = ByteBuffer.allocate(10);
+    assertEquals(10, channel.read(firstTen));
+
+    // Closing the channel must prevent subsequent reads from returning cached plaintext bytes.
+    channel.close();
+    assertThrows(ClosedChannelException.class, () -> channel.read(ByteBuffer.allocate(10)));
   }
 
   private static StreamingAead primitiveFactory(KeysetHandleInterface.Entry entry)

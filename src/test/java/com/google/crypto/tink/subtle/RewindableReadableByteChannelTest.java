@@ -485,4 +485,139 @@ public class RewindableReadableByteChannelTest {
           int unused = rewindableChannel.read(buffer);
         });
   }
+
+  @Test
+  public void testReadingWhenBaseIsClosedTwiceStillThrowsClosedChannelException() throws Exception {
+    byte[] inputData = "The quick brown fox jumps over the lazy dog.".getBytes(UTF_8);
+    ReadableByteChannel baseChannel = new ByteBufferChannel(inputData);
+    baseChannel.close();
+    RewindableReadableByteChannel rewindableChannel =
+        new RewindableReadableByteChannel(baseChannel);
+
+    assertThrows(
+        ClosedChannelException.class, () -> rewindableChannel.read(ByteBuffer.allocate(16)));
+    // A second read must also throw ClosedChannelException rather than returning uninitialized
+    // zero bytes from an unflipped internal buffer.
+    assertThrows(
+        ClosedChannelException.class, () -> rewindableChannel.read(ByteBuffer.allocate(16)));
+  }
+
+  @Test
+  public void testReadExceptionOnFirstRead_recoversWithoutPhantomZeroBytes() throws Exception {
+    byte[] inputData = "hello world".getBytes(UTF_8);
+    ReadableByteChannel flakyBase =
+        new ReadableByteChannel() {
+          private boolean failedOnce = false;
+          private final ByteBufferChannel delegate = new ByteBufferChannel(inputData);
+
+          @Override
+          public int read(ByteBuffer dst) throws IOException {
+            if (!failedOnce) {
+              failedOnce = true;
+              throw new IOException("transient read error");
+            }
+            return delegate.read(dst);
+          }
+
+          @Override
+          public boolean isOpen() {
+            return delegate.isOpen();
+          }
+
+          @Override
+          public void close() throws IOException {
+            delegate.close();
+          }
+        };
+
+    RewindableReadableByteChannel rewindableChannel =
+        new RewindableReadableByteChannel(flakyBase);
+    assertThrows(IOException.class, () -> rewindableChannel.read(ByteBuffer.allocate(11)));
+
+    ByteBuffer retry = ByteBuffer.allocate(11);
+    assertEquals(11, rewindableChannel.read(retry));
+    assertArrayEquals(inputData, retry.array());
+  }
+
+  @Test
+  public void testReadExceptionOnSubsequentRead_preservesBufferedDataWithoutPhantomZeroes()
+      throws Exception {
+    byte[] inputData = "hello world".getBytes(UTF_8);
+    ReadableByteChannel flakyBase =
+        new ReadableByteChannel() {
+          private int calls = 0;
+          private final ByteBufferChannel delegate = new ByteBufferChannel(inputData);
+
+          @Override
+          public int read(ByteBuffer dst) throws IOException {
+            calls++;
+            if (calls == 2) {
+              throw new IOException("transient second read error");
+            }
+            return delegate.read(dst);
+          }
+
+          @Override
+          public boolean isOpen() {
+            return delegate.isOpen();
+          }
+
+          @Override
+          public void close() throws IOException {
+            delegate.close();
+          }
+        };
+
+    RewindableReadableByteChannel rewindableChannel =
+        new RewindableReadableByteChannel(flakyBase);
+    ByteBuffer first = ByteBuffer.allocate(5);
+    assertEquals(5, rewindableChannel.read(first));
+    assertArrayEquals("hello".getBytes(UTF_8), first.array());
+
+    // Rewind and read 2 bytes so 3 cached bytes remain, then trigger an IOException when
+    // trying to expand and read 6 more bytes from the underlying channel.
+    rewindableChannel.rewind();
+    ByteBuffer partial = ByteBuffer.allocate(2);
+    assertEquals(2, rewindableChannel.read(partial));
+    assertArrayEquals("he".getBytes(UTF_8), partial.array());
+
+    assertThrows(IOException.class, () -> rewindableChannel.read(ByteBuffer.allocate(9)));
+
+    // After the transient failure, reading the rest must yield "llo world" (not zero bytes).
+    ByteBuffer rest = ByteBuffer.allocate(9);
+    assertEquals(9, rewindableChannel.read(rest));
+    assertArrayEquals("llo world".getBytes(UTF_8), rest.array());
+
+    // Rewinding must replay the exact 11 bytes without any phantom zeroes.
+    rewindableChannel.rewind();
+    ByteBuffer all = ByteBuffer.allocate(20);
+    assertEquals(11, rewindableChannel.read(all));
+    assertArrayEquals(inputData, Arrays.copyOf(all.array(), all.position()));
+  }
+
+  @Test
+  public void testDisableRewinding_afterDrainedBuffer_freesBufferImmediately() throws Exception {
+    byte[] inputData = "The quick brown fox jumps over the lazy dog.".getBytes(UTF_8);
+    ReadableByteChannel baseChannel = new ByteBufferChannel(inputData);
+    RewindableReadableByteChannel rewindableChannel =
+        new RewindableReadableByteChannel(baseChannel);
+
+    ByteBuffer first = ByteBuffer.allocate(10);
+    assertEquals(10, rewindableChannel.read(first));
+    assertArrayEquals(Arrays.copyOf(inputData, 10), first.array());
+
+    // All buffered bytes have been drained; disabling rewinding should immediately drop the
+    // internal buffer and switch to direct reads.
+    rewindableChannel.disableRewinding();
+    synchronized (rewindableChannel) {
+      assertTrue(rewindableChannel.directRead);
+      assertEquals(null, rewindableChannel.buffer);
+    }
+
+    ByteBuffer rest = ByteBuffer.allocate(100);
+    assertEquals(inputData.length - 10, rewindableChannel.read(rest));
+    assertArrayEquals(
+        Arrays.copyOfRange(inputData, 10, inputData.length),
+        Arrays.copyOf(rest.array(), rest.position()));
+  }
 }
