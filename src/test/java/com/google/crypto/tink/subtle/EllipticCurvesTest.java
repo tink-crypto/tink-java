@@ -29,10 +29,12 @@ import java.math.BigInteger;
 import java.security.GeneralSecurityException;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECFieldFp;
 import java.security.spec.ECParameterSpec;
 import java.security.spec.ECPoint;
 import java.security.spec.EllipticCurve;
 import java.util.ArrayList;
+import java.util.Arrays;
 import org.junit.Test;
 import org.junit.experimental.theories.DataPoints;
 import org.junit.experimental.theories.FromDataPoints;
@@ -835,5 +837,268 @@ public class EllipticCurvesTest {
     assertThrows(
         GeneralSecurityException.class,
         () -> EllipticCurves.validateSharedSecret(modulus, ecPrivateKey));
+  }
+
+  private static byte[] buildDerSequence(byte[] rBytes, byte[] sBytes) {
+    int totalLen = 2 + rBytes.length + 2 + sBytes.length;
+    int headerLen = totalLen >= 128 ? 3 : 2;
+    byte[] der = new byte[headerLen + totalLen];
+    int offset = 0;
+    der[offset++] = 0x30;
+    if (totalLen >= 128) {
+      der[offset++] = (byte) 0x81;
+    }
+    der[offset++] = (byte) totalLen;
+    der[offset++] = 0x02;
+    der[offset++] = (byte) rBytes.length;
+    System.arraycopy(rBytes, 0, der, offset, rBytes.length);
+    offset += rBytes.length;
+    der[offset++] = 0x02;
+    der[offset++] = (byte) sBytes.length;
+    System.arraycopy(sBytes, 0, der, offset, sBytes.length);
+    return der;
+  }
+
+  @Test
+  public void ecdsaDer2Ieee_sLargerThanHalfLength_throwsGeneralSecurityException()
+      throws Exception {
+    // 32-byte r, 33-byte positive s (no leading zero): exceeds P-256 half-length (32).
+    byte[] r = new byte[32];
+    Arrays.fill(r, (byte) 0x11);
+    byte[] s33 = new byte[33];
+    s33[0] = 0x22;
+    Arrays.fill(s33, 1, 33, (byte) 0x33);
+    byte[] der33 = buildDerSequence(r, s33);
+    assertThat(EllipticCurves.isValidDerEncoding(der33)).isTrue();
+    assertThrows(GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(der33, 64));
+
+    // 1-byte r, 64-byte positive s: previously overwrote all 32 bytes of r in ieee[0..31].
+    byte[] s64 = new byte[64];
+    Arrays.fill(s64, (byte) 0x44);
+    byte[] der64 = buildDerSequence(new byte[] {0x01}, s64);
+    assertThat(EllipticCurves.isValidDerEncoding(der64)).isTrue();
+    assertThrows(GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(der64, 64));
+
+    // 32-byte r, 34-byte sign-padded s (33-byte magnitude with high bit set): exceeds half-length.
+    byte[] s34Padded = new byte[34];
+    s34Padded[0] = 0x00;
+    s34Padded[1] = (byte) 0x80;
+    byte[] der34Padded = buildDerSequence(r, s34Padded);
+    assertThat(EllipticCurves.isValidDerEncoding(der34Padded)).isTrue();
+    assertThrows(
+        GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(der34Padded, 64));
+
+    // P-521 boundary: 66-byte r, 67-byte positive s (no leading zero) for ieeeLength = 132.
+    byte[] r66 = new byte[66];
+    Arrays.fill(r66, (byte) 0x01);
+    byte[] s67 = new byte[67];
+    Arrays.fill(s67, (byte) 0x02);
+    byte[] derP521 = buildDerSequence(r66, s67);
+    assertThat(EllipticCurves.isValidDerEncoding(derP521)).isTrue();
+    assertThrows(GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(derP521, 132));
+  }
+
+  @Test
+  public void ecdsaDer2Ieee_rLargerThanHalfLength_throwsGeneralSecurityException()
+      throws Exception {
+    // 33-byte positive r (no leading zero), 32-byte s: exceeds P-256 half-length (32).
+    byte[] r33 = new byte[33];
+    Arrays.fill(r33, (byte) 0x11);
+    byte[] s32 = new byte[32];
+    Arrays.fill(s32, (byte) 0x22);
+    byte[] der = buildDerSequence(r33, s32);
+    assertThat(EllipticCurves.isValidDerEncoding(der)).isTrue();
+    assertThrows(GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(der, 64));
+
+    // 34-byte sign-padded r (33-byte magnitude with high bit set): exceeds P-256 half-length (32).
+    byte[] r34Padded = new byte[34];
+    r34Padded[0] = 0x00;
+    r34Padded[1] = (byte) 0x80;
+    byte[] derPadded = buildDerSequence(r34Padded, s32);
+    assertThat(EllipticCurves.isValidDerEncoding(derPadded)).isTrue();
+    assertThrows(GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(derPadded, 64));
+  }
+
+  @Test
+  public void ecdsaDer2Ieee_sLargerThanIeeeLength_throwsGeneralSecurityException()
+      throws Exception {
+    byte[] s65 = new byte[65];
+    Arrays.fill(s65, (byte) 0x05);
+    byte[] der = buildDerSequence(new byte[] {0x01}, s65);
+    assertThat(EllipticCurves.isValidDerEncoding(der)).isTrue();
+    assertThrows(GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(der, 64));
+  }
+
+  @Test
+  public void ecdsaDer2Ieee_invalidIeeeLength_throwsGeneralSecurityException() throws Exception {
+    byte[] validNonZero = Hex.decode("3006020101020102");
+    byte[] validZero = Hex.decode("3006020100020100");
+    assertThrows(
+        GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(validNonZero, -64));
+    assertThrows(
+        GeneralSecurityException.class,
+        () -> EllipticCurves.ecdsaDer2Ieee(validNonZero, Integer.MIN_VALUE));
+    assertThrows(
+        GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(validNonZero, 0));
+    assertThrows(GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(validZero, 0));
+    assertThrows(
+        GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(validNonZero, 1));
+    assertThrows(
+        GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(validNonZero, 65));
+  }
+
+  @Test
+  public void ecdsaDer2Ieee_exactHalfLengthWithSignPaddingZero_succeeds() throws Exception {
+    byte[] expectedIeee = new byte[64];
+    Arrays.fill(expectedIeee, (byte) 0xff);
+    byte[] der = EllipticCurves.ecdsaIeee2Der(expectedIeee);
+    assertThat(EllipticCurves.ecdsaDer2Ieee(der, 64)).isEqualTo(expectedIeee);
+
+    byte[] expectedP521Ieee = new byte[132];
+    Arrays.fill(expectedP521Ieee, (byte) 0x80);
+    byte[] derP521 = EllipticCurves.ecdsaIeee2Der(expectedP521Ieee);
+    assertThat(EllipticCurves.ecdsaDer2Ieee(derP521, 132)).isEqualTo(expectedP521Ieee);
+  }
+
+  @Test
+  public void isValidDerEncoding_integerLengthAtLeast128_returnsFalse() throws Exception {
+    byte[] len128 = new byte[128];
+    Arrays.fill(len128, (byte) 0x01);
+    byte[] len129 = new byte[129];
+    Arrays.fill(len129, (byte) 0x01);
+    byte[] one = new byte[] {0x01};
+
+    // 0x80 and 0x81 are not valid DER short-form lengths (ITU-T X.690 Section 8.1.3.4).
+    byte[] invalidRLen128 = buildDerSequence(len128, one);
+    byte[] invalidRLen129 = buildDerSequence(len129, one);
+    byte[] invalidSLen128 = buildDerSequence(one, len128);
+    byte[] invalidSLen129 = buildDerSequence(one, len129);
+
+    assertThat(EllipticCurves.isValidDerEncoding(invalidRLen128)).isFalse();
+    assertThat(EllipticCurves.isValidDerEncoding(invalidRLen129)).isFalse();
+    assertThat(EllipticCurves.isValidDerEncoding(invalidSLen128)).isFalse();
+    assertThat(EllipticCurves.isValidDerEncoding(invalidSLen129)).isFalse();
+    assertThrows(
+        GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(invalidRLen128, 256));
+    assertThrows(
+        GeneralSecurityException.class, () -> EllipticCurves.ecdsaDer2Ieee(invalidSLen128, 256));
+
+    // Boundary: 127 (0x7f) is the maximum valid short-form DER length.
+    byte[] len127 = new byte[127];
+    Arrays.fill(len127, (byte) 0x01);
+    byte[] validRLen127 = buildDerSequence(len127, one);
+    assertThat(EllipticCurves.isValidDerEncoding(validRLen127)).isTrue();
+    byte[] ieee = EllipticCurves.ecdsaDer2Ieee(validRLen127, 254);
+    assertThat(ieee.length).isEqualTo(254);
+    assertThat(Arrays.copyOf(ieee, 127)).isEqualTo(len127);
+    assertThat(ieee[253]).isEqualTo((byte) 0x01);
+  }
+
+  @Test
+  public void pointDecode_compressed_evenOrOneModulus_throwsGeneralSecurityException()
+      throws Exception {
+    EllipticCurve modFourCurve =
+        new EllipticCurve(new ECFieldFp(BigInteger.valueOf(4)), BigInteger.ZERO, BigInteger.ONE);
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            EllipticCurves.pointDecode(
+                modFourCurve, EllipticCurves.PointFormatType.COMPRESSED, new byte[] {0x02, 0x00}));
+
+    EllipticCurve modTwoCurve =
+        new EllipticCurve(new ECFieldFp(BigInteger.valueOf(2)), BigInteger.ZERO, BigInteger.ONE);
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            EllipticCurves.pointDecode(
+                modTwoCurve, EllipticCurves.PointFormatType.COMPRESSED, new byte[] {0x02, 0x00}));
+
+    EllipticCurve modOneCurve =
+        new EllipticCurve(new ECFieldFp(BigInteger.ONE), BigInteger.ZERO, BigInteger.ZERO);
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            EllipticCurves.pointDecode(
+                modOneCurve, EllipticCurves.PointFormatType.COMPRESSED, new byte[] {0x02}));
+  }
+
+  @Test
+  public void pointDecode_compressed_zeroYWithOddParityPrefix_throwsGeneralSecurityException()
+      throws Exception {
+    // Curve y^2 = x^3 + 6x (mod 7), p % 4 == 3: point (0, 0) has y == 0 (even).
+    EllipticCurve curveMod7 =
+        new EllipticCurve(
+            new ECFieldFp(BigInteger.valueOf(7)), BigInteger.valueOf(6), BigInteger.ZERO);
+    ECPoint decoded =
+        EllipticCurves.pointDecode(
+            curveMod7, EllipticCurves.PointFormatType.COMPRESSED, new byte[] {0x02, 0x00});
+    assertThat(decoded).isEqualTo(new ECPoint(BigInteger.ZERO, BigInteger.ZERO));
+    assertThat(
+            EllipticCurves.pointEncode(
+                curveMod7, EllipticCurves.PointFormatType.COMPRESSED, decoded))
+        .isEqualTo(new byte[] {0x02, 0x00});
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            EllipticCurves.pointDecode(
+                curveMod7, EllipticCurves.PointFormatType.COMPRESSED, new byte[] {0x03, 0x00}));
+
+    // Curve y^2 = x^3 + 4x (mod 5), p % 4 == 1: point (0, 0) has y == 0 (even).
+    EllipticCurve curveMod5 =
+        new EllipticCurve(
+            new ECFieldFp(BigInteger.valueOf(5)), BigInteger.valueOf(4), BigInteger.ZERO);
+    assertThat(
+            EllipticCurves.pointDecode(
+                curveMod5, EllipticCurves.PointFormatType.COMPRESSED, new byte[] {0x02, 0x00}))
+        .isEqualTo(new ECPoint(BigInteger.ZERO, BigInteger.ZERO));
+    assertThrows(
+        GeneralSecurityException.class,
+        () ->
+            EllipticCurves.pointDecode(
+                curveMod5, EllipticCurves.PointFormatType.COMPRESSED, new byte[] {0x03, 0x00}));
+  }
+
+  @Test
+  public void validateSharedSecret_pointWithZeroY_succeeds() throws Exception {
+    // Curve y^2 = x^3 + 6x (mod 7) has point (0, 0) on the curve.
+    EllipticCurve curveMod7 =
+        new EllipticCurve(
+            new ECFieldFp(BigInteger.valueOf(7)), BigInteger.valueOf(6), BigInteger.ZERO);
+    ECParameterSpec spec =
+        new ECParameterSpec(
+            curveMod7,
+            new ECPoint(BigInteger.ZERO, BigInteger.ZERO),
+            BigInteger.valueOf(2),
+            1);
+    ECPrivateKey key =
+        new ECPrivateKey() {
+          private static final long serialVersionUID = 1L;
+
+          @Override
+          public BigInteger getS() {
+            return BigInteger.ONE;
+          }
+
+          @Override
+          public String getAlgorithm() {
+            return "EC";
+          }
+
+          @Override
+          public String getFormat() {
+            return null;
+          }
+
+          @Override
+          public byte[] getEncoded() {
+            return null;
+          }
+
+          @Override
+          public ECParameterSpec getParams() {
+            return spec;
+          }
+        };
+    EllipticCurves.validateSharedSecret(new byte[] {0x00}, key);
   }
 }

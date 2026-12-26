@@ -182,6 +182,12 @@ public final class EllipticCurves {
     if (p.signum() != 1) {
       throw new InvalidAlgorithmParameterException("p must be positive");
     }
+    if (!p.testBit(0)) {
+      throw new InvalidAlgorithmParameterException("p must be odd");
+    }
+    if (p.equals(BigInteger.ONE)) {
+      throw new InvalidAlgorithmParameterException("p is not prime");
+    }
     x = x.mod(p);
     BigInteger squareRoot = null;
     // Special case for x == 0.
@@ -255,7 +261,7 @@ public final class EllipticCurves {
     // The methods used to compute the square root only guarantees a correct result if the
     // preconditions (i.e. p prime and x is a square) are satisfied. Otherwise the value is
     // undefined. Hence it is important to verify that squareRoot is indeed a square root.
-    if (squareRoot != null && squareRoot.multiply(squareRoot).mod(p).compareTo(x) != 0) {
+    if (squareRoot == null || squareRoot.multiply(squareRoot).mod(p).compareTo(x) != 0) {
       throw new GeneralSecurityException("Could not find a modular square root");
     }
     return squareRoot;
@@ -281,7 +287,11 @@ public final class EllipticCurves {
     BigInteger rhs = x.multiply(x).add(a).multiply(x).add(b).mod(p);
     BigInteger y = modSqrt(rhs, p);
     if (lsb != y.testBit(0)) {
-      y = p.subtract(y).mod(p);
+      if (y.equals(BigInteger.ZERO)) {
+        throw new GeneralSecurityException(
+            "Invalid compressed point: y coordinate is 0, which is not odd");
+      }
+      y = p.subtract(y);
     }
     return y;
   }
@@ -389,6 +399,10 @@ public final class EllipticCurves {
     if (!isValidDerEncoding(der)) {
       throw new GeneralSecurityException("Invalid DER encoding");
     }
+    if (ieeeLength <= 0 || ieeeLength % 2 != 0) {
+      throw new GeneralSecurityException("Invalid IEEE_P1363 length");
+    }
+    int halfLength = ieeeLength / 2;
     byte[] ieee = new byte[ieeeLength];
     int length = der[1] & 0xff;
     int offset = 1 /* 0x30 */ + 1 /* totalLength */;
@@ -396,21 +410,27 @@ public final class EllipticCurves {
       offset++; // Long form length
     }
     offset++; // 0x02
-    int rLength = der[offset++];
+    int rLength = der[offset++] & 0xff;
     int extraZero = 0;
     if (der[offset] == 0) {
       extraZero = 1;
     }
-    System.arraycopy(
-        der, offset + extraZero, ieee, ieeeLength / 2 - rLength + extraZero, rLength - extraZero);
+    int rValueLength = rLength - extraZero;
+    if (rValueLength > halfLength) {
+      throw new GeneralSecurityException("Invalid DER encoding: r is too large");
+    }
+    System.arraycopy(der, offset + extraZero, ieee, halfLength - rValueLength, rValueLength);
     offset += rLength /* r byte array */ + 1 /* 0x02 */;
-    int sLength = der[offset++];
+    int sLength = der[offset++] & 0xff;
     extraZero = 0;
     if (der[offset] == 0) {
       extraZero = 1;
     }
-    System.arraycopy(
-        der, offset + extraZero, ieee, ieeeLength - sLength + extraZero, sLength - extraZero);
+    int sValueLength = sLength - extraZero;
+    if (sValueLength > halfLength) {
+      throw new GeneralSecurityException("Invalid DER encoding: s is too large");
+    }
+    System.arraycopy(der, offset + extraZero, ieee, ieeeLength - sValueLength, sValueLength);
     return ieee;
   }
 
@@ -481,8 +501,8 @@ public final class EllipticCurves {
         >= sig.length) {
       return false;
     }
-    // Zero-length integers are not allowed for R.
-    if (rLen == 0) {
+    // Zero-length integers and length octets >= 128 (non-short-form DER) are not allowed for R.
+    if (rLen == 0 || rLen >= 128) {
       return false;
     }
     // Negative numbers are not allowed for R.
@@ -515,8 +535,8 @@ public final class EllipticCurves {
         != sig.length) {
       return false;
     }
-    // Zero-length integers are not allowed for S.
-    if (sLen == 0) {
+    // Zero-length integers and length octets >= 128 (non-short-form DER) are not allowed for S.
+    if (sLen == 0 || sLen >= 128) {
       return false;
     }
     // Negative numbers are not allowed for S.
@@ -850,8 +870,8 @@ public final class EllipticCurves {
     if (x.signum() == -1 || x.compareTo(getModulus(privateKeyCurve)) >= 0) {
       throw new GeneralSecurityException("shared secret is out of range");
     }
-    // This will throw if x is not a valid coordinate.
-    Object unused = computeY(x, true /* lsb, doesn't matter here */, privateKeyCurve);
+    // This will throw if x is not a valid coordinate. Use lsb = false so y == 0 (even) is accepted.
+    Object unused = computeY(x, false, privateKeyCurve);
   }
 
   /** Generates the DH shared secret using {@code myPrivateKey} and {@code peerPublicKey} */
